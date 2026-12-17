@@ -5,9 +5,4 @@
 | Claude Code (Anthropic) | Planning, code, tests and documentation |
 | Antigravity CLI with Gemini (Google) | Reviews of the design before the event |
 
-The builder writes these modules by hand. AI tools may write their tests and review them, but not the code:
-
-- `src/twice/turnstile.py`
-- `app/worker/claims.py`
-
-Neither exists yet. This file is updated when they do.
+The builder plans to write one module by hand, `app/worker/claims.py`. AI tools may write its tests and review it, but not its code. It does not exist yet, and this file is updated when it does.

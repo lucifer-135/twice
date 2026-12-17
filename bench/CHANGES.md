@@ -14,3 +14,4 @@ Results since the tag:
 
 - 17 December 2026: `pt_1038` ran on Powertools 1.26.6 with Python 3.11 and `pt_4759` on Powertools 2.41.0 with Python 3.12. Twice found both, and neither handler had to change. The score is 11 of 12.
 - The same two handlers also ran on Powertools 3.42.1, outside the score. `pt_4759` no longer loses the second request. `pt_1038` still loses it, because the fix works only when the handler calls `register_lambda_context`, which version 1.26.6 does not have. Upgrading without that call leaves the bug in place.
+- 17 December 2026, later: Twice can now deliver a message twice at the same time, so it finds `tw03`. The score is 12 of 12, with 0 false alarms on the 6 correct handlers, which went through the same races. The builder of Twice also wrote this benchmark, so the score says that the known hazards are covered, and not how Twice does on other code.
