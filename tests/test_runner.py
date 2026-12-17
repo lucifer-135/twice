@@ -79,6 +79,21 @@ def test_duplicate_after_success_uses_receive_count_1(blanket_dispatch):
     assert result.deleted == ["m1"]
 
 
+@pytest.mark.parametrize("kind", ["duplicate", "crash_at_end"])
+def test_messages_after_the_first_batch_arrive_too(project, kind):
+    """The clean run handles every message, so a faulted run must get them all."""
+    cfg = project(
+        "def handler(event, context):\n    return event['Records'][0]['body']\n",
+        bodies=["one", "two", "three"],
+    )
+
+    result = run(cfg, kind)
+
+    crashed = [None] if kind == "crash_at_end" else ["one"]
+    assert responses(result) == [*crashed, "one", "two", "three"]
+    assert result.deleted == ["m1", "m2", "m3"]
+
+
 def test_always_failing_handler_ends_in_dlq(project):
     result = clean(project("def handler(event, context):\n    raise ValueError\n"))
 

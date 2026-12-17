@@ -46,6 +46,7 @@ class Step:
 class Schedule:
     """One experiment on a handler.
 
+    Messages that no step delivers arrive when the steps are over.
     A redelivery after a fault is not a step, because the queue causes it: the
     runner delivers again until every message is deleted or dead-lettered.
     """
@@ -77,7 +78,7 @@ def _step_from_json(step: dict) -> Step:
 
 def clean_schedule(cfg: HandlerConfig, schedule_id: str) -> Schedule:
     """Deliver every sample message once, in batches, with nothing going wrong."""
-    messages = _messages(len(cfg.bodies))
+    messages = _messages(cfg)
     refs = [message.ref for message in messages]
     batches = [
         refs[start : start + cfg.batch_size]
@@ -113,8 +114,8 @@ def enumerate_schedules(cfg: HandlerConfig, clean_call_count: int) -> list[Sched
 
 
 def _duplicate(cfg: HandlerConfig, env: str) -> Schedule:
-    messages = _first_batch(cfg)
-    batch = [message.ref for message in messages]
+    messages = _messages(cfg)
+    batch = _first_batch(cfg, messages)
     return Schedule(
         id=f"{cfg.name}-duplicate-{env}",
         handler=cfg.name,
@@ -133,7 +134,7 @@ def _duplicate(cfg: HandlerConfig, env: str) -> Schedule:
 def _single_fault(
     cfg: HandlerConfig, env: str, kind: FaultKind, call: int | None = None
 ) -> Schedule:
-    messages = _first_batch(cfg)
+    messages = _messages(cfg)
     call_suffix = f"-k{call}" if call else ""
     return Schedule(
         id=f"{cfg.name}-{kind}-{env}{call_suffix}",
@@ -142,18 +143,18 @@ def _single_fault(
         env=env,
         messages=messages,
         steps=[
-            Step("deliver", "i1", [message.ref for message in messages]),
+            Step("deliver", "i1", _first_batch(cfg, messages)),
             Step("fault", "i1", kind=kind, call=call),
         ],
     )
 
 
-def _first_batch(cfg: HandlerConfig) -> list[MessageSpec]:
-    return _messages(cfg.batch_size)
+def _first_batch(cfg: HandlerConfig, messages: list[MessageSpec]) -> list[str]:
+    return [message.ref for message in messages[: cfg.batch_size]]
 
 
-def _messages(count: int) -> list[MessageSpec]:
+def _messages(cfg: HandlerConfig) -> list[MessageSpec]:
     return [
         MessageSpec(ref=f"m{number}", body_index=number - 1, message_id=f"m{number}-a")
-        for number in range(1, count + 1)
+        for number in range(1, len(cfg.bodies) + 1)
     ]

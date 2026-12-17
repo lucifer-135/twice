@@ -123,11 +123,15 @@ class _Run:
         self._warnings: list[str] = []
 
     def execute(self) -> None:
-        for message in self._messages.values():
-            self._queue.add(message)
-        for step in self._schedule.steps:
-            if step.op == "deliver":
-                self._deliver_step(step)
+        deliveries = [step for step in self._schedule.steps if step.op == "deliver"]
+        planned = _unique([ref for step in deliveries for ref in step.batch])
+        for ref in planned:
+            self._queue.add(self._messages[ref])
+        for step in deliveries:
+            self._deliver_step(step)
+        for ref in self._messages:
+            if ref not in planned:
+                self._queue.add(self._messages[ref])
         self._drain()
 
     def result(self, snapshot: Snapshot, blocked_targets: list[str]) -> RunResult:
