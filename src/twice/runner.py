@@ -5,7 +5,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
 
@@ -14,7 +14,13 @@ from moto import mock_aws
 
 from twice.clock import VirtualClock
 from twice.config import HandlerConfig
-from twice.effects import EffectClass, Snapshot, classify_call, take_snapshot
+from twice.effects import (
+    EffectClass,
+    Snapshot,
+    classify_call,
+    read_tables,
+    take_snapshot,
+)
 from twice.events import FakeContext, SqsMessage, make_event, make_record
 from twice.faults import Fault, FaultKind, TwiceCrash
 from twice.loader import load_handler
@@ -47,6 +53,8 @@ class RunResult:
 
     `initial_snapshot` is the state before the first delivery. Only clean runs have
     it, because it is the same for every schedule and takes time to read.
+    `tables_after` holds every table after each DynamoDB write that took effect, by
+    the invocation and the index of the call.
     """
 
     schedule_id: str
@@ -58,6 +66,7 @@ class RunResult:
     warnings: list[str]
     unmodeled: list[str]
     initial_snapshot: Snapshot | None = None
+    tables_after: dict[tuple[str, int], dict] = field(default_factory=dict)
 
 
 def run_clean(
@@ -132,7 +141,9 @@ class _Run:
             self._handler,
             [Fault(step.kind, step.invocation, step.call) for step in fault_steps],
             on_deadline=self._jump_to_deadline,
+            on_applied=self._keep_tables,
         )
+        self._tables_after: dict[tuple[str, int], dict] = {}
         self._invocations: list[InvocationLog] = []
         self._warnings: list[str] = []
 
@@ -164,6 +175,7 @@ class _Run:
             deleted=_unique(self._queue.refs("deleted")),
             warnings=self._warnings,
             unmodeled=_unique(unmodeled),
+            tables_after=self._tables_after,
         )
 
     def _deliver_step(self, step: Step) -> None:
@@ -253,6 +265,12 @@ class _Run:
         self._timed_out.add(invocation)
         deadline = self._started_at + self._cfg.function_timeout_seconds
         self._clock.advance(deadline - self._clock.now())
+
+    def _keep_tables(self, call: CallRecord) -> None:
+        """Let the report show which call changed a number."""
+        effect = classify_call(call.service, call.operation)
+        if call.service == "dynamodb" and effect is EffectClass.STATE_WRITE:
+            self._tables_after[call.invocation, call.index] = read_tables()
 
     def _import_handler(self) -> Callable:
         # Outside the recorder: AWS calls at import time belong to no invocation.

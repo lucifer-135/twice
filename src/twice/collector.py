@@ -2,7 +2,7 @@
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,7 +19,8 @@ from twice.classifier import (
 from twice.config import ConfigError, HandlerConfig, load_config
 from twice.contracts import detect_idempotency_tables
 from twice.oracle import Mask, Violation, compute_mask, judge
-from twice.outcomes import Outcome, outcome_of, write_json, write_run_files
+from twice.outcomes import Outcome, outcome_of, write_redacted_json
+from twice.report.writer import write_report
 from twice.runner import RunResult, run_clean, run_schedule
 from twice.schedules import Schedule, clean_schedule, enumerate_schedules
 
@@ -58,8 +59,9 @@ class FailedRun:
 class Scan:
     """The results of one pytest session."""
 
-    def __init__(self, out_dir: Path) -> None:
+    def __init__(self, out_dir: Path, source_root: Path) -> None:
         self._out_dir = out_dir
+        self._source_root = source_root
         self._schedules: dict[str, Schedule] = {}
         self._outcomes: dict[str, Outcome] = {}
         self._failed_runs: list[FailedRun] = []
@@ -67,6 +69,10 @@ class Scan:
         self._unmodeled: dict[str, list[str]] = {}
         self._unmodeled_handlers: dict[str, list[str]] = {}
         self._groups: list[FindingGroup] = []
+        self._messages: dict[str, list[str]] = {}
+
+    def add_handler(self, cfg: HandlerConfig) -> None:
+        self._messages[cfg.name] = cfg.bodies
 
     def add_outcome(self, schedule: Schedule, outcome: Outcome) -> None:
         self._schedules[schedule.id] = schedule
@@ -79,6 +85,7 @@ class Scan:
         self._risks += risks
 
     def add_unmodeled(self, schedule: Schedule, targets: list[str]) -> None:
+        self._schedules[schedule.id] = schedule
         self._unmodeled[schedule.id] = targets
         known = self._unmodeled_handlers.setdefault(schedule.handler, [])
         known += [target for target in targets if target not in known]
@@ -127,7 +134,8 @@ class Scan:
             return None
         for other in self._schedules.values():
             if (
-                other.env != schedule.env
+                other.id in self._outcomes
+                and other.env != schedule.env
                 and (other.handler, other.kind) == (schedule.handler, schedule.kind)
                 and other.steps == schedule.steps
             ):
@@ -139,17 +147,18 @@ class Scan:
         for name in ("schedules", "outcomes", "regression"):
             shutil.rmtree(self._out_dir / name, ignore_errors=True)
         self._out_dir.mkdir(parents=True, exist_ok=True)
-        documents = {
-            "findings.json": [asdict(finding) for finding in findings],
-            "groups.json": [
-                {"lead": group.lead.id, "members": group.members}
-                for group in self._groups
-            ],
-            "unmodeled.json": self._unmodeled,
-        }
-        for name, document in documents.items():
-            write_json(self._out_dir / name, document)
-        write_run_files(self._schedules, self._outcomes, self._out_dir)
+        write_redacted_json(self._out_dir / "unmodeled.json", self._unmodeled)
+        write_report(
+            findings,
+            self._groups,
+            self._schedules,
+            self._outcomes,
+            coverage={},
+            bench=None,
+            out_dir=self._out_dir,
+            source_root=self._source_root,
+            messages=self._messages,
+        )
 
     def describe(self) -> Iterator[str]:
         """Yield a line for each bug and for each handler that was not judged."""
@@ -197,6 +206,7 @@ class TwiceHandler(pytest.Collector):
         self._contracts = contracts
 
     def collect(self) -> Iterator["TwiceItem"]:
+        self.config.stash[SCAN].add_handler(self.handler_config)
         self._reference = self._run_clean()
         for schedule in enumerate_schedules(
             self.handler_config,

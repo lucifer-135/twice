@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Twice report</title>
+    <!-- Without this the browser asks for a favicon.ico that does not exist. -->
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <header class="top">
+      <p class="name">Twice report</p>
+      <p>
+        Outcomes come from Twice runs on the handler shown. Nothing runs in your
+        browser.
+      </p>
+      <a href="#results">All results</a>
+    </header>
+    <noscript>
+      <p>This page needs JavaScript. The same results are in findings.json.</p>
+    </noscript>
+    <section id="intro" class="paper intro" hidden></section>
+    <main id="main"></main>
+    <nav id="results" class="results" tabindex="-1" aria-label="All results"></nav>
+    <footer>
+      <p>
+        Not affiliated with or endorsed by Amazon Web Services. AWS, Amazon SQS, AWS
+        Lambda and Amazon DynamoDB are trademarks of Amazon.com, Inc. or its
+        affiliates.
+      </p>
+    </footer>
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

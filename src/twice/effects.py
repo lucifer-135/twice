@@ -309,10 +309,11 @@ class Snapshot:
 
 def take_snapshot() -> Snapshot:
     """Read every table and bucket in the default Region of the active mock."""
-    return Snapshot(_read_tables(), _read_buckets())
+    return Snapshot(read_tables(), _read_buckets())
 
 
-def _read_tables() -> dict[str, dict[str, dict]]:
+def read_tables() -> dict[str, dict[str, dict]]:
+    """Map each table and item key, as JSON, to the item with plain values."""
     client = boto3.client("dynamodb")
     tables = {}
     for names in client.get_paginator("list_tables").paginate():

@@ -40,6 +40,19 @@ def test_clean_run_blanket_dispatch(blanket_dispatch):
     assert before["blankets"] == 80
 
 
+def test_run_keeps_the_tables_after_each_write(bench_config):
+    result = run(bench_config("tw02_marker_before_dispatch"), "crash_after", call=1)
+
+    def after(invocation, index):
+        tables = result.tables_after[invocation, index]
+        stock = tables["Stock"]['{"depot_id": "d-1"}']["blankets"]
+        return len(tables["Requests"]), stock
+
+    # The first call only reads, so it has no entry.
+    assert list(result.tables_after) == [("i2", 2), ("i2", 3)]
+    assert (after("i2", 2), after("i2", 3)) == ((1, 80), (1, 40))
+
+
 def test_clean_run_delivers_every_sample_message_in_batches(project):
     cfg = project(
         "def handler(event, context):\n    return len(event['Records'])\n",

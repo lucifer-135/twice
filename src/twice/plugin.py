@@ -35,7 +35,10 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     from twice.collector import SCAN, Scan
 
-    scan = Scan(_absolute(config, config.option.twice_out))
+    scan = Scan(
+        out_dir=_absolute(config, config.option.twice_out),
+        source_root=_absolute(config, config.option.twice_config).parent,
+    )
     problem = scan.find_problem_with_folder()
     if problem:
         raise pytest.UsageError(problem)

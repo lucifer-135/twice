@@ -1,0 +1,802 @@
+/* A dispatch desk: each delivery is a paper slip, and a card follows the number. */
+
+:root {
+  --desk: #2c5d55;
+  --desk-dark: #1f463f;
+  --desk-line: #6b958c;
+  --on-desk: #f1f8f5;
+  --on-desk-soft: #cfe2dc;
+  --white: #fbfcfb;
+  --yellow: #ffe68a;
+  --blue: #d5e6f3;
+  --torn-off: #c3d3ce;
+  --print: #1b4d8c;
+  --pen: #1c1c3c;
+  --wrong: #a91728;
+  --right: #14593a;
+  --focus: #ffb02e;
+  --form:
+    "Franklin Gothic Medium", "Franklin Gothic", "Arial Narrow", Arial, sans-serif;
+  --text: "Franklin Gothic Book", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --hand: "Segoe Print", "Bradley Hand", "Marker Felt", cursive;
+  --mono: Consolas, Menlo, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* A swung slip reaches over the edge of a narrow screen. */
+html,
+body {
+  overflow-x: clip;
+}
+
+body {
+  max-width: 82rem;
+  margin: auto;
+  padding: 1.125rem 1.25rem 2.5rem;
+  background: var(--desk);
+  color: var(--on-desk);
+  font: 1.0625rem/1.5 var(--text);
+}
+
+html {
+  background: var(--desk);
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--form);
+  font-weight: 400;
+}
+
+h2 {
+  font-size: 1.3125rem;
+  line-height: 1.25;
+}
+
+h3 {
+  font-size: 1.0625rem;
+}
+
+a {
+  color: inherit;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.9375em;
+  overflow-wrap: anywhere;
+}
+
+small {
+  display: block;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+
+b {
+  display: block;
+  font: 1.0625rem/1.3 var(--form);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+h1:focus-visible {
+  outline: none;
+}
+
+/* Page */
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 1.5rem;
+  align-items: baseline;
+  color: var(--on-desk-soft);
+}
+
+.top .name {
+  color: var(--on-desk);
+  font: 1.1875rem var(--form);
+}
+
+.top a {
+  margin-left: auto;
+  padding-block: 0.5rem;
+}
+
+h1 {
+  max-width: 24em;
+  margin-top: 0.875rem;
+  font-size: clamp(2.125rem, 4.2vw, 3.25rem);
+  line-height: 1.06;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+  margin-top: 0.5rem;
+  color: var(--on-desk-soft);
+}
+
+.more,
+.results {
+  margin-top: 2.25rem;
+  padding-top: 1.75rem;
+  border-top: 2px solid var(--desk-line);
+}
+
+.more {
+  display: grid;
+  gap: 2rem 4rem;
+}
+
+.more > *,
+.desk > * {
+  min-width: 0;
+}
+
+footer {
+  margin-top: 2rem;
+  color: var(--on-desk-soft);
+  font-size: 0.9375rem;
+}
+
+/* Papers */
+
+.paper {
+  position: relative;
+  background: var(--sheet, var(--white));
+  box-shadow: 4px 5px 0 var(--desk-dark);
+  color: var(--print);
+}
+
+.paper h2 {
+  padding: 0.875rem 1.125rem 0.5rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.desk {
+  display: grid;
+  gap: 2rem;
+  margin-top: 1.75rem;
+}
+
+.copies {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.copy {
+  --sheet: var(--yellow);
+}
+
+.card {
+  --sheet: var(--blue);
+}
+
+.fields,
+.entries {
+  width: calc(100% - 2.25rem);
+  margin: 0 1.125rem;
+  border-top: 2px solid var(--print);
+  border-collapse: collapse;
+}
+
+.fields th,
+.entries th {
+  padding: 0.5rem 0.5rem 0.125rem 0;
+  font: 0.9375rem/1.3 var(--text);
+  text-align: left;
+  vertical-align: bottom;
+}
+
+.fields td {
+  padding: 0 0.5rem 0.25rem 0;
+  color: var(--pen);
+  font: 1.125rem/1.5 var(--hand);
+  overflow-wrap: anywhere;
+}
+
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.875rem 1fr;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 3.5rem;
+  padding: 0.25rem 1.125rem;
+}
+
+.row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.box {
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 2px solid var(--print);
+  color: var(--pen);
+  font: 1.5rem/1.375rem var(--hand);
+  text-align: center;
+}
+
+.note {
+  padding: 0.5rem 1.125rem 1rem;
+  color: var(--pen);
+  font: 1.125rem/1.5 var(--hand);
+}
+
+.missing {
+  padding: 1rem 1.125rem 1.25rem;
+  border: 3px dashed var(--desk-line);
+}
+
+/* The first slip is made of strips, so that the part below a torn line can swing
+   away. Every line between two calls where a run can stop is a radio button. */
+
+.first:has(.tear) {
+  background: none;
+  box-shadow: none;
+}
+
+.first:has(.tear) .head,
+.first:has(.tear) .row,
+.tear,
+.fold {
+  background: var(--sheet, var(--white));
+  box-shadow: 4px 0 0 var(--desk-dark);
+}
+
+.tear,
+.fold,
+.first:has(.tear) .row {
+  transition:
+    transform 420ms cubic-bezier(0.3, 0.8, 0.3, 1),
+    background-color 200ms;
+}
+
+.tear {
+  position: relative;
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+  height: 2.75rem;
+  padding-inline: 1.125rem;
+  cursor: pointer;
+}
+
+.tear::before {
+  flex: 1;
+  border-top: 4px dotted var(--print);
+  content: "";
+  opacity: 0.55;
+}
+
+.tear:hover::before {
+  opacity: 1;
+}
+
+.tear:not(.torn):hover {
+  background: #e2edf7;
+}
+
+.tear input,
+.choice input,
+.mark input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.end {
+  width: 1.25rem;
+  font: 700 1rem "Segoe UI Symbol", "Segoe UI", sans-serif;
+  text-align: center;
+}
+
+.end.right {
+  color: var(--right);
+}
+
+.end.wrong {
+  color: var(--wrong);
+}
+
+.off {
+  --sheet: var(--torn-off);
+  transform: translate(7px, 4px) rotate(1.7deg);
+}
+
+.tear.torn,
+.fold.torn {
+  height: 2.75rem;
+  background: none;
+  box-shadow: none;
+  color: var(--on-desk);
+  font: 1.1875rem var(--form);
+}
+
+.torn .end {
+  display: none;
+}
+
+.torn::before,
+.torn + .off::before {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 11px;
+  border: 0;
+  background: var(--sheet, var(--white));
+  content: "";
+  opacity: 1;
+}
+
+.fold {
+  position: relative;
+}
+
+.torn::before {
+  top: -1px;
+  clip-path: polygon(
+    0 0, 100% 0, 100% 40%, 95% 100%, 89% 30%, 82% 90%, 76% 35%, 69% 100%, 61% 25%,
+    54% 85%, 47% 35%, 40% 100%, 32% 30%, 25% 90%, 18% 40%, 11% 100%, 5% 30%, 0 80%
+  );
+}
+
+.torn + .off::before {
+  top: -10px;
+  clip-path: polygon(
+    0 100%, 100% 100%, 100% 35%, 95% 90%, 89% 20%, 82% 80%, 76% 25%, 69% 90%, 61% 15%,
+    54% 75%, 47% 25%, 40% 90%, 32% 20%, 25% 80%, 18% 30%, 11% 90%, 5% 20%, 0 70%
+  );
+}
+
+.tear:has(:checked):not(.torn) {
+  font-family: var(--form);
+  color: var(--wrong);
+}
+
+/* The card */
+
+.entries td {
+  height: 3.375rem;
+  padding-right: 0.5rem;
+  border-top: 1px solid #8fb0cd;
+  color: var(--pen);
+  font: 1.125rem/1.3 var(--hand);
+}
+
+.entries th:nth-child(n + 2),
+.entries td:nth-child(n + 2) {
+  width: 5rem;
+  padding-right: 0;
+  text-align: right;
+}
+
+.entries .nothing td {
+  font: 1.0625rem/1.3 var(--text);
+}
+
+.entries .wrong td {
+  color: var(--wrong);
+}
+
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  min-height: 6.5rem;
+  margin: 0 1.125rem;
+  padding-block: 0.5rem 0.875rem;
+  border-top: 2px solid var(--print);
+}
+
+.total strong {
+  color: var(--pen);
+  font: 4.25rem/1 var(--hand);
+}
+
+.total span {
+  max-width: 5em;
+  line-height: 1.3;
+}
+
+.stamp {
+  margin-left: auto;
+  max-width: 5em;
+  padding: 0.25rem 0.625rem;
+  border: 4px solid currentcolor;
+  border-radius: 0.375rem;
+  font: 1.4375rem/1.15 var(--form);
+  text-align: center;
+  rotate: -7deg;
+}
+
+.stamp.right {
+  color: var(--right);
+}
+
+.stamp.wrong {
+  color: var(--wrong);
+}
+
+.card .other {
+  margin: 0 1.125rem;
+  padding-block: 0.625rem;
+  border-top: 1px solid #8fb0cd;
+  color: var(--pen);
+}
+
+.source {
+  margin: 0 1.125rem;
+  padding-block: 0.625rem 0.875rem;
+  border-top: 1px solid #8fb0cd;
+  font-size: 0.9375rem;
+}
+
+.source code {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+/* Below the papers */
+
+.answer {
+  margin-top: 2.25rem;
+}
+
+.answer strong {
+  display: block;
+  font: clamp(1.375rem, 2.6vw, 1.875rem) / 1.25 var(--form);
+  overflow-wrap: anywhere;
+}
+
+.answer p + p {
+  max-width: 64rem;
+  margin-top: 0.25rem;
+  color: var(--on-desk-soft);
+}
+
+.run-label {
+  padding: 0.0625rem 0.375rem;
+  border: 1px solid currentcolor;
+  font-size: 0.875rem;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin-top: 1.5rem;
+}
+
+.choices h2 {
+  width: 100%;
+}
+
+.choice,
+.mark {
+  position: relative;
+  background: var(--white);
+  box-shadow: 3px 3px 0 var(--desk-dark);
+  color: var(--print);
+}
+
+.choice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.875rem 0.375rem 0.625rem;
+}
+
+.mark {
+  width: 2.75rem;
+  height: 2.75rem;
+  color: var(--right);
+  font: 700 1.125rem/2.75rem "Segoe UI Symbol", "Segoe UI", sans-serif;
+  text-align: center;
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.marks h3 {
+  width: 100%;
+}
+
+.choice:hover,
+.mark:hover {
+  background: #e2edf7;
+}
+
+.choice:has(:checked),
+.mark:has(:checked) {
+  background: var(--yellow);
+  box-shadow: 0 0 0 3px var(--pen);
+}
+
+.tear:has(:focus-visible),
+.choice:has(:focus-visible),
+.mark:has(:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.tear:has(:focus-visible) {
+  outline-offset: -3px;
+}
+
+.proof {
+  max-width: 64rem;
+  margin-top: 2rem;
+  padding-bottom: 1rem;
+}
+
+.proof > :not(h2) {
+  margin: 0.375rem 1.125rem 0;
+}
+
+.intro {
+  margin-top: 1.25rem;
+  padding: 1rem 1.125rem;
+  color: var(--pen);
+}
+
+.intro a {
+  color: var(--print);
+}
+
+.file {
+  color: var(--on-desk-soft);
+}
+
+.code {
+  margin-top: 0.625rem;
+  padding-block: 0.625rem;
+  overflow-x: auto;
+  background: var(--desk-dark);
+  font: 0.9375rem/1.75 var(--mono);
+  white-space: pre;
+}
+
+.code li {
+  width: max-content;
+  min-width: 100%;
+  padding-right: 1rem;
+}
+
+.code .number {
+  display: inline-block;
+  width: 4em;
+  margin-right: 1em;
+  color: var(--on-desk-soft);
+  text-align: right;
+}
+
+.code .effect,
+.code .effect .number {
+  background: var(--yellow);
+  color: var(--pen);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.scroll table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.scroll th,
+.scroll td {
+  padding: 0.5rem 1.25rem 0.5rem 0;
+  border-bottom: 1px solid #8fb0cd;
+  text-align: left;
+  vertical-align: top;
+}
+
+.scroll th {
+  font: 1rem/1.4 var(--form);
+}
+
+.proof .scroll td {
+  color: var(--pen);
+}
+
+summary {
+  width: fit-content;
+  padding-block: 0.625rem;
+  cursor: pointer;
+}
+
+details ul {
+  display: grid;
+  gap: 0.625rem;
+  padding-block: 0.25rem 0.75rem;
+}
+
+details code {
+  display: block;
+  color: var(--on-desk-soft);
+}
+
+.results ul {
+  display: grid;
+  gap: 0.125rem 2.5rem;
+  margin-top: 0.375rem;
+}
+
+.results a {
+  display: grid;
+  grid-template-columns: 2rem 1fr;
+  margin-inline: -0.75rem;
+  padding: 0.5rem 0.75rem;
+  text-decoration: none;
+}
+
+.results a > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.results b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.results small {
+  color: var(--on-desk-soft);
+}
+
+.results a:hover {
+  background: #33685f;
+}
+
+.results a[aria-current] {
+  background: var(--desk-dark);
+}
+
+.results a[aria-current] b {
+  text-decoration: none;
+}
+
+/* One short sequence after each choice: the copy arrives, the card is filled in, the
+   stamp lands. */
+
+.play .copy {
+  animation: arrive 420ms 180ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+.play .copy .note {
+  animation: write 120ms 620ms both;
+}
+
+.play .entry {
+  animation: write 160ms calc(700ms + var(--at, 0) * 180ms) both;
+}
+
+.play .stamp {
+  animation: stamp 200ms 1150ms cubic-bezier(0.3, 0, 0.4, 1.4) both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translate(var(--from, 40px), -46px) rotate(var(--turn, 5deg));
+  }
+}
+
+@keyframes write {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+@media (min-width: 62.5rem) {
+  .desk {
+    grid-template-columns: 1.08fr 1fr 1fr;
+    gap: 2.5rem;
+    align-items: start;
+  }
+
+  .copies {
+    margin-top: 0.75rem;
+    rotate: 1deg;
+  }
+
+  .card {
+    rotate: -0.6deg;
+  }
+
+  .more,
+  .results ul {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 62.49rem) {
+  .desk {
+    --from: 0px;
+    --turn: 1deg;
+    width: 100%;
+    max-width: 30rem;
+    margin-inline: auto;
+  }
+
+  /* Stays in sight while the visitor tears the slip above it. */
+  .answer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 1.5rem -1.25rem 0;
+    padding: 0.625rem 1.25rem 0.75rem;
+    background: var(--desk-dark);
+  }
+
+  .answer strong {
+    font-size: 1.1875rem;
+  }
+
+  .answer p + p {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

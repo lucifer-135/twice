@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import sys
+import webbrowser
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     arguments = _parse(argv)
+    if arguments.command == "report":
+        return _report(arguments)
     if not arguments.config.is_file():
         print(f"twice: there is no file {arguments.config}", file=sys.stderr)
         return CANNOT_JUDGE
@@ -55,10 +58,20 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         "--keep-stack", action="store_true", help="do not delete the stack"
     )
     confirm.add_argument("--region", help="default: the Region of your AWS profile")
+    report = commands.add_parser(
+        "report", help="write the page again, with later results such as confirm/"
+    )
+    report.add_argument(
+        "--open", action="store_true", help="open the page in your browser"
+    )
+    report.add_argument(
+        "--intro", type=Path, metavar="PATH", help="HTML to show above the results"
+    )
     for command in (scan, confirm):
         command.add_argument(
             "--config", type=Path, default=Path("twice.toml"), metavar="PATH"
         )
+    for command in (scan, confirm, report):
         command.add_argument(
             "--out", type=Path, default=Path("twice-report"), metavar="DIR"
         )
@@ -75,9 +88,34 @@ def _scan(config: Path, out: Path, handlers: list[str]) -> int:
     exit_code = pytest.main([*options, *targets])
     if exit_code not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
         return CANNOT_JUDGE
+    print(f"Report: {out / 'index.html'}")
     if json.loads((out / "unmodeled.json").read_text(encoding="utf-8")):
         return CANNOT_JUDGE
     return int(exit_code)
+
+
+def _report(arguments: argparse.Namespace) -> int:
+    from twice.report.writer import write_page
+
+    if not (arguments.out / "findings.json").is_file():
+        print(
+            f"twice: {arguments.out} holds no scan; run `twice scan` first",
+            file=sys.stderr,
+        )
+        return CANNOT_JUDGE
+    intro = None
+    if arguments.intro:
+        try:
+            intro = arguments.intro.read_text(encoding="utf-8")
+        except OSError as error:
+            print(f"twice: {error}", file=sys.stderr)
+            return CANNOT_JUDGE
+    write_page(arguments.out, intro)
+    page = arguments.out / "index.html"
+    print(f"Report: {page}")
+    if arguments.open:
+        webbrowser.open(page.resolve().as_uri())
+    return 0
 
 
 def _confirm(arguments: argparse.Namespace) -> int:

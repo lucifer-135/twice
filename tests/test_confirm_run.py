@@ -347,7 +347,18 @@ def test_tw03_sends_the_same_body_twice():
 
 
 def outcome(numbers, dlq_count=0):
-    return Outcome("s", [], numbers, ["dynamodb:Stock"], dlq_count, [], [], [], [])
+    return Outcome(
+        schedule_id="s",
+        verdicts=[],
+        start={},
+        numbers=numbers,
+        exactly_once=["dynamodb:Stock"],
+        dlq_count=dlq_count,
+        calls=[],
+        deliveries=[],
+        masked=[],
+        multiset_tables=[],
+    )
 
 
 def line(kind, message="id-1", receive_count=1, batch=("id-1",)):
@@ -793,3 +804,18 @@ def test_warning_about_the_timeout_reaches_the_user(scanned, aws, caplog):
         confirm_finding(scanned(TW01), CRASH)
 
     assert "60 s" in caplog.text
+
+
+def test_account_like_key_matches_its_redacted_local_number():
+    """The local numbers come from a file in which 12 digits were replaced."""
+    orders = {"Orders": {'{"id": "919876543210"}': {"id": "919876543210", "n": 80}}}
+    local = replace(
+        outcome({"Orders <account> n": 80}), exactly_once=["dynamodb:Orders"]
+    )
+    clean = outcome({"Orders <account> n": 40})
+
+    comparison = confirm.compare(
+        replace(attempt(80), tables=orders), "crash_after", local, clean
+    )
+
+    assert comparison.status == "CONFIRMED"

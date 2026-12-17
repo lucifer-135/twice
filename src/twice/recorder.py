@@ -71,7 +71,11 @@ def current_invocation() -> str | None:
 
 
 class Recorder:
-    """While active, sees every boto3 call in the process and can make it fail."""
+    """While active, sees every boto3 call in the process and can make it fail.
+
+    `on_applied` is called after each call that took effect, before any fault that
+    follows it. The AWS calls that it makes itself are neither recorded nor changed.
+    """
 
     def __init__(
         self,
@@ -81,6 +85,7 @@ class Recorder:
         gate: Gate | None = None,
         on_deadline: Callable[[str], None] | None = None,
         on_crash: Callable[[], None] | None = None,
+        on_applied: Callable[[CallRecord], None] | None = None,
     ) -> None:
         self.calls: list[CallRecord] = []
         self.crash_fired: dict[str, bool] = {}
@@ -91,6 +96,8 @@ class Recorder:
         self._gate = gate
         self._on_deadline = on_deadline
         self._on_crash = on_crash
+        self._on_applied = on_applied
+        self._thread = threading.local()
         self._past_deadline: set[str] = set()
         self._call_counts: defaultdict[str, int] = defaultdict(int)
         self._lock = threading.Lock()
@@ -99,6 +106,8 @@ class Recorder:
         self._original = BaseClient._make_api_call
 
         def make_api_call(client, operation_name, api_params):
+            if getattr(self._thread, "is_observing", False):
+                return self._original(client, operation_name, api_params)
             return self._call(client, operation_name, api_params)
 
         BaseClient._make_api_call = make_api_call
@@ -147,6 +156,7 @@ class Recorder:
             record.applied = True
             refused = response.get("UnprocessedItems") or {}
             record.unprocessed_items = _copy_containers(refused)
+            self._observe(record)
 
         if dies_after_this_call:
             self._crash(record)
@@ -161,6 +171,15 @@ class Recorder:
         if error is not None:
             raise error
         return response
+
+    def _observe(self, record: CallRecord) -> None:
+        if not self._on_applied:
+            return
+        self._thread.is_observing = True
+        try:
+            self._on_applied(record)
+        finally:
+            self._thread.is_observing = False
 
     def _start_record(
         self, client: BaseClient, invocation: str, operation: str, params: dict

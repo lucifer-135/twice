@@ -26,7 +26,7 @@ from twice.confirm.stack import (
 )
 from twice.confirm.template import build_template
 from twice.faults import FaultKind
-from twice.outcomes import Outcome, numbers_from, write_json
+from twice.outcomes import Outcome, numbers_from, write_json, write_redacted_json
 from twice.redact import redact_strings
 from twice.schedules import Schedule, from_json
 
@@ -136,7 +136,7 @@ def run_confirm(
 def write_result(result: ConfirmResult, report_dir: Path) -> Path:
     path = report_dir / "confirm" / f"{result.finding_id}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, redact_strings(asdict(result)))
+    write_redacted_json(path, asdict(result))
     return path
 
 
@@ -312,6 +312,8 @@ def compare(
         set(faulted.masked),
         set(faulted.multiset_tables),
     )
+    # The local numbers come from a file of the report, so they are redacted too.
+    numbers = redact_strings(numbers)
     second_receive_seen = any(
         line["twice"] == "invoke" and line["receiveCount"] == 2
         for line in attempt.lines

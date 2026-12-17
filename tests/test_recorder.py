@@ -89,10 +89,10 @@ def project(tmp_path, monkeypatch):
         spec.loader.exec_module(module)
         return module.handler
 
-    def run(source, *faults, on_deadline=None):
+    def run(source, *faults, **options):
         handler = load(source)
         raised = None
-        with Recorder(root, handler, list(faults), on_deadline=on_deadline) as recorder:
+        with Recorder(root, handler, list(faults), **options) as recorder:
             set_current_invocation("i1")
             try:
                 handler({}, None)
@@ -151,6 +151,33 @@ def test_records_failed_call_with_its_error_code(stock, project):
     assert isinstance(raised, ClientError)
     assert call.applied is False
     assert call.error == "ResourceNotFoundException"
+
+
+def test_observer_sees_each_applied_call_and_is_not_recorded(stock, project):
+    stored_after = []
+
+    def look(call):
+        items = boto3.client("dynamodb").scan(TableName="Stock")["Items"]
+        stored_after.append((call.index, len(items)))
+
+    recorder, raised = project.run(
+        PUT_THREE_ITEMS,
+        fault(FaultKind.CRASH_AFTER, call=2),
+        on_applied=look,
+    )
+
+    assert isinstance(raised, TwiceCrash)
+    assert stored_after == [(1, 1), (2, 2)]
+    assert [call.operation for call in recorder.calls] == ["PutItem"] * 2
+
+
+@pytest.mark.parametrize("kind", [FaultKind.CRASH_BEFORE, FaultKind.ERROR])
+def test_observer_is_not_called_for_a_call_without_effect(stock, project, kind):
+    seen = []
+
+    project.run(PUT_ONE_ITEM, fault(kind), on_applied=seen.append)
+
+    assert seen == []
 
 
 def test_original_method_is_restored_on_exit(stock, project):

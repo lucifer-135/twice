@@ -101,7 +101,7 @@ def test_session_writes_schedules_and_outcomes(scan_bench, pytester):
     assert crashed["numbers"]["Stock d-1 blankets"] == 0
     assert (clean["verdicts"], crashed["verdicts"]) == ([], ["DUPLICATED"])
     assert "dynamodb:Stock" in crashed["exactly_once"]
-    assert [label for label, _ in crashed["calls"]] == ["writes to Stock"] * 2
+    assert [call["label"] for call in crashed["calls"]] == ["writes to Stock"] * 2
 
 
 def test_faults_cover_the_calls_of_the_first_message_only(pytester, restore_process):
@@ -133,10 +133,72 @@ def test_findings_name_the_schedule_and_the_violation(scan_bench, pytester):
         "line": 14,
         "sentence": "40 blankets taken out twice",
         "schedule_id": "tw01_blanket_dispatch-duplicate-warm",
+        "context": [
+            [12, "    for record in event[\"Records\"]:"],
+            [13, "        request = json.loads(record[\"body\"])"],
+            [14, "        dynamodb.update_item("],
+            [15, "            TableName=os.environ[\"STOCK_TABLE\"],"],
+            [16, "            Key={\"depot_id\": {\"S\": request[\"depot_id\"]}},"],
+        ],
     } in findings
     [group] = read_json(pytester.path, "twice-report", "groups.json")
     assert group["lead"] == "tw01_blanket_dispatch-crash_after-warm-k1-v1"
     assert sorted(group["members"]) == sorted(finding["id"] for finding in findings)
+
+
+def test_outcome_says_what_each_call_changed(scan_bench, pytester):
+    scan_bench("tw01_blanket_dispatch")
+
+    def calls(schedule):
+        saved = outcome(pytester, f"tw01_blanket_dispatch-{schedule}")
+        assert saved["start"]["Stock d-1 blankets"] == 80
+        return saved["calls"]
+
+    def call(invocation, applied, error, left):
+        numbers = {} if left is None else {"Stock d-1 blankets": left}
+        return {
+            "invocation": invocation,
+            "label": "writes to Stock",
+            "line": 14,
+            "applied": applied,
+            "error": error,
+            "numbers": numbers,
+        }
+
+    second_try = call("i2", True, None, 40)
+    assert calls("crash_after-warm-k1") == [
+        call("i1", True, None, 40),
+        call("i2", True, None, 0),
+    ]
+    assert calls("crash_before-warm-k1") == [call("i1", False, None, None), second_try]
+    assert calls("error-warm-k1") == [
+        call("i1", False, "ProvisionedThroughputExceededException", None),
+        second_try,
+    ]
+    assert calls("error_after_apply-warm-k1") == [
+        call("i1", True, "InternalServerError", 40),
+        call("i2", True, None, 0),
+    ]
+
+
+def test_outcome_counts_messages_and_refused_writes(scan_bench, pytester):
+    scan_bench("tw06_notify_before_commit", "tw01_blanket_dispatch_fixed")
+
+    notified = outcome(pytester, "tw06_notify_before_commit-duplicate-warm")
+    counts = [
+        call["numbers"]["drive-events notifications"]
+        for call in notified["calls"]
+        if "drive-events notifications" in call["numbers"]
+    ]
+    assert notified["start"]["drive-events notifications"] == 0
+    assert counts == list(range(1, len(counts) + 1))
+    assert counts[-1] == notified["numbers"]["drive-events notifications"]
+
+    safe = outcome(pytester, "tw01_blanket_dispatch_fixed-crash_after-warm-k1")
+    first, second = safe["calls"]
+    assert first["numbers"]["Stock d-1 blankets"] == 40
+    assert (second["applied"], second["numbers"]) == (False, {})
+    assert second["error"] == "TransactionCanceledException"
 
 
 def test_outcome_lists_real_deliveries(scan_bench, pytester):
