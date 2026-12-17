@@ -20,7 +20,7 @@ from twice.faults import FaultKind
 from twice.oracle import DUPLICATED, LOST, Violation
 from twice.recorder import CallRecord
 from twice.runner import RunResult
-from twice.schedules import PARTIAL_BATCH, Schedule
+from twice.schedules import CONCURRENT, PARTIAL_BATCH, Schedule
 from twice.sqs_model import parse_batch_response
 
 RISK = "RISK"
@@ -147,7 +147,7 @@ def _is_read_then_write_race(evidence: Evidence) -> bool:
     """TW03: two invocations read the same item before either of them wrote it."""
     if evidence.violation.verdict != DUPLICATED:
         return False
-    if evidence.schedule.kind != "concurrent":
+    if evidence.schedule.kind != CONCURRENT:
         return False
     invocations = {call.invocation for call in evidence.faulted.calls}
     racing = [

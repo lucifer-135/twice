@@ -60,11 +60,13 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     if not config.option.twice or config.option.collectonly:
         return
     from twice.collector import SCAN
+    from twice.regress import write_regression_tests
 
-    config.stash[SCAN].write(
-        out_dir=_absolute(config, config.option.twice_out),
-        source_root=_absolute(config, config.option.twice_config).parent,
-    )
+    scan = config.stash[SCAN]
+    out_dir = _absolute(config, config.option.twice_out)
+    source_root = _absolute(config, config.option.twice_config).parent
+    scan.write(out_dir, source_root)
+    write_regression_tests(scan, config.option.twice_config, out_dir)
 
 
 def pytest_terminal_summary(

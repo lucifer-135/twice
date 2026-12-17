@@ -735,9 +735,17 @@ function fact(...children) {
   return el("span", {}, ...children);
 }
 
-function coverageFact(handler) {
+/** Say how much was tried, which limits what a result without a finding means. */
+function coveragePanel(handler, open) {
   const line = data.coverage[handler];
-  return line ? fact(line) : null;
+  if (!line) return null;
+  const sentence = capital(line);
+  return el(
+    "details",
+    { open },
+    el("summary", {}, "What Twice tried, and what it did not"),
+    el("p", {}, sentence.endsWith(".") ? sentence : `${sentence}.`),
+  );
 }
 
 function findingView(finding, group) {
@@ -750,7 +758,6 @@ function findingView(finding, group) {
     fact(isRisk ? `${verdict}.` : `${verdict}, seen in ${count}.`),
     hazardFact(finding),
     fact("Handler ", el("code", {}, finding.handler)),
-    coverageFact(finding.handler),
   );
   if (isRisk) return [title, el("div", { class: "more" }, codePanel(finding))];
 
@@ -772,6 +779,7 @@ function findingView(finding, group) {
         el("h2", {}, "Behind this result"),
         memberList(group),
         run.numbers,
+        coveragePanel(finding.handler, false),
       ),
     ),
   ];
@@ -913,7 +921,6 @@ function cleanView(handler) {
     heading(
       `No lost or doubled effect in ${plural(scheduleIds.length, "schedule")}`,
       fact("Handler ", el("code", {}, handler)),
-      coverageFact(handler),
     ),
     ...run.parts,
     el(
@@ -932,7 +939,13 @@ function cleanView(handler) {
           ),
         ),
       ),
-      el("section", {}, el("h2", {}, "Behind this result"), run.numbers),
+      el(
+        "section",
+        {},
+        el("h2", {}, "Behind this result"),
+        coveragePanel(handler, true),
+        run.numbers,
+      ),
     ),
   ];
 }

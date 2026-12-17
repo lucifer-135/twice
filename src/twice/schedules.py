@@ -12,6 +12,7 @@ NAIVE = "naive"
 INVOCATION = "invocation"
 BASELINES = (NAIVE, INVOCATION)
 PARTIAL_BATCH = "partial_batch"
+CONCURRENT = "concurrent"
 CALL_FAULTS = (
     FaultKind.CRASH_BEFORE,
     FaultKind.CRASH_AFTER,

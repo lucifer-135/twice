@@ -16,11 +16,22 @@ from twice.classifier import (
 )
 from twice.config import HandlerConfig
 from twice.contracts import detect_idempotency_tables
+from twice.coverage import (
+    CoverageStats,
+    count_interleavings,
+    coverage_line,
+    list_unexplored,
+)
 from twice.oracle import Mask, Violation, compute_mask, judge
 from twice.outcomes import Outcome, outcome_of, write_redacted_json
 from twice.report.writer import write_report
 from twice.runner import RunResult, run_clean, run_schedule
-from twice.schedules import Schedule, clean_schedule, enumerate_schedules
+from twice.schedules import (
+    CONCURRENT,
+    Schedule,
+    clean_schedule,
+    enumerate_schedules,
+)
 
 CLOCK_START = datetime.fromisoformat("2026-12-17T08:00:00+05:30")
 # The second clean run starts later, so that values made from the time differ.
@@ -60,24 +71,36 @@ class FailedRun:
     reference: Reference
 
 
+@dataclass(frozen=True)
+class PlannedScan:
+    """Everything that one handler should go through.
+
+    `single_call_count` is the number of AWS calls that it makes for one message.
+    """
+
+    cfg: HandlerConfig
+    schedules: list[Schedule]
+    single_call_count: int
+
+
 class Scan:
     """The results of every schedule that ran."""
 
     def __init__(self) -> None:
         self.unmodeled_handlers: dict[str, list[str]] = {}
-        self._schedules: dict[str, Schedule] = {}
+        self.schedules: dict[str, Schedule] = {}
+        self.groups: list[FindingGroup] = []
         self._outcomes: dict[str, Outcome] = {}
         self._failed_runs: list[FailedRun] = []
         self._risks: list[Finding] = []
         self._unmodeled: dict[str, list[str]] = {}
-        self._groups: list[FindingGroup] = []
-        self._messages: dict[str, list[str]] = {}
+        self._planned: dict[str, PlannedScan] = {}
 
-    def add_handler(self, cfg: HandlerConfig) -> None:
-        self._messages[cfg.name] = cfg.bodies
+    def add_handler(self, planned: PlannedScan) -> None:
+        self._planned[planned.cfg.name] = planned
 
     def add_outcome(self, schedule: Schedule, outcome: Outcome) -> None:
-        self._schedules[schedule.id] = schedule
+        self.schedules[schedule.id] = schedule
         self._outcomes[schedule.id] = outcome
 
     def add_failed_run(self, failed_run: FailedRun) -> None:
@@ -87,10 +110,17 @@ class Scan:
         self._risks += risks
 
     def add_unmodeled(self, schedule: Schedule, targets: list[str]) -> None:
-        self._schedules[schedule.id] = schedule
+        self.schedules[schedule.id] = schedule
         self._unmodeled[schedule.id] = targets
         known = self.unmodeled_handlers.setdefault(schedule.handler, [])
         known += [target for target in targets if target not in known]
+
+    def violations(self) -> list[Violation]:
+        return [
+            violation
+            for failed_run in self._failed_runs
+            for violation in failed_run.violations
+        ]
 
     def findings(self) -> list[Finding]:
         """Classify the violations, which takes the results of every schedule."""
@@ -118,9 +148,9 @@ class Scan:
 
     def _counterpart_ok(self, schedule: Schedule) -> bool | None:
         """Say whether the same schedule passed in the other environment."""
-        if schedule.kind == "concurrent":
+        if schedule.kind == CONCURRENT:
             return None
-        for other in self._schedules.values():
+        for other in self.schedules.values():
             if (
                 other.id in self._outcomes
                 and other.env != schedule.env
@@ -133,26 +163,46 @@ class Scan:
     def write(self, out_dir: Path, source_root: Path) -> None:
         """Replace the last scan. Results of other commands, like confirm/, stay."""
         findings = self.findings()
-        self._groups = group_findings(findings, self._schedules)
+        self.groups = group_findings(findings, self.schedules)
         for name in SCAN_FOLDERS:
             shutil.rmtree(out_dir / name, ignore_errors=True)
         out_dir.mkdir(parents=True, exist_ok=True)
         write_redacted_json(out_dir / "unmodeled.json", self._unmodeled)
         write_report(
             findings,
-            self._groups,
-            self._schedules,
+            self.groups,
+            self.schedules,
             self._outcomes,
-            coverage={},
+            coverage={
+                name: self._describe_coverage(planned, findings)
+                for name, planned in self._planned.items()
+            },
             bench=None,
             out_dir=out_dir,
             source_root=source_root,
-            messages=self._messages,
+            messages={
+                name: planned.cfg.bodies for name, planned in self._planned.items()
+            },
         )
+
+    def _describe_coverage(self, planned: PlannedScan, findings: list[Finding]) -> str:
+        judged = self._outcomes.keys() - self._unmodeled.keys()
+        one_at_a_time = [one for one in planned.schedules if one.kind != CONCURRENT]
+        at_once = [one for one in planned.schedules if one.kind == CONCURRENT]
+        stats = CoverageStats(
+            single_fault_run=sum(one.id in judged for one in one_at_a_time),
+            single_fault_total=len(one_at_a_time),
+            interleavings_run=sum(one.id in judged for one in at_once),
+            interleavings_total=count_interleavings(planned.single_call_count),
+            reduction_applied=False,
+            not_explored=list_unexplored(planned.cfg),
+        )
+        own_findings = [one for one in findings if one.handler == planned.cfg.name]
+        return coverage_line(stats, len(own_findings))
 
     def describe(self) -> Iterator[str]:
         """Yield a line for each bug and for each handler that was not judged."""
-        for group in self._groups:
+        for group in self.groups:
             lead, count = group.lead, len(group.members)
             yield (
                 f"{lead.sentence}  {lead.tw_id or 'unclassified'}  "
@@ -175,18 +225,20 @@ class HandlerScan:
 
     def list_schedules(self) -> list[Schedule]:
         """Run the handler with nothing going wrong, and list what it must survive."""
-        self._scan.add_handler(self._cfg)
         self._reference = self._run_clean()
-        return enumerate_schedules(
+        single_call_count = self._count_calls_of_one_message()
+        schedules = enumerate_schedules(
             self._cfg,
             clean_call_count=_count_first_calls(self._reference.clean),
-            single_call_count=self._count_calls_of_one_message(),
+            single_call_count=single_call_count,
         )
+        self._scan.add_handler(PlannedScan(self._cfg, schedules, single_call_count))
+        return schedules
 
-    def _count_calls_of_one_message(self) -> int | None:
+    def _count_calls_of_one_message(self) -> int:
         cfg = self._cfg
         if cfg.batch_size == 1:
-            return None
+            return _count_first_calls(self._reference.clean)
         alone = replace(cfg, bodies=cfg.bodies[:1], batch_size=1)
         return _count_first_calls(run_clean(alone, CLOCK_START, f"{cfg.name}-alone"))
 
