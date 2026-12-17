@@ -15,7 +15,7 @@ TABLE_SORT_KEYS = {"AppStock": "depot_id", "AppRequests": "request_id"}
 
 def create_drive():
     """Set up a new drive, as POST /api/drives does."""
-    _create_tables()
+    create_tables()
     for depot_id, blankets in BLANKETS.items():
         _put_stock(depot_id, blankets)
 
@@ -43,7 +43,7 @@ def create_drive_with_claim():
     )
 
 
-def _create_tables():
+def create_tables():
     dynamodb = boto3.client("dynamodb")
     for table, sort_key in TABLE_SORT_KEYS.items():
         dynamodb.create_table(
