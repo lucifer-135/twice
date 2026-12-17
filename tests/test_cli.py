@@ -5,7 +5,7 @@ import sys
 import pytest
 from runs import bench_source, read_json, write_scan_project
 
-from twice import collector
+from twice import scan as scan_module
 from twice.cli import main
 
 CALL_A_WEBSITE = """
@@ -77,7 +77,7 @@ def test_schedule_that_breaks_twice_itself_is_not_a_finding(scan, capsys, monkey
     def fail(*arguments):
         raise TypeError("no such thing")
 
-    monkeypatch.setattr(collector, "judge", fail)
+    monkeypatch.setattr(scan_module, "judge", fail)
 
     assert scan({"app": bench_source("control_overwrite")}) == 2
     assert "UNMODELED: TypeError: no such thing" in capsys.readouterr().out

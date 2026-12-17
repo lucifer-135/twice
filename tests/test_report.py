@@ -6,7 +6,8 @@ from dataclasses import asdict, fields
 import pytest
 from runs import REQUEST, bench_source, read_json, write_scan_project
 
-from twice import cli, collector
+from twice import cli
+from twice import scan as scan_module
 from twice.classifier import Finding, FindingGroup
 from twice.cli import main
 from twice.faults import FaultKind
@@ -450,7 +451,7 @@ def test_error_inside_twice_is_not_clean(scanned, monkeypatch):
     def fail(*arguments):
         raise RuntimeError("broken")
 
-    monkeypatch.setattr(collector, "judge", fail)
+    monkeypatch.setattr(scan_module, "judge", fail)
 
     data = read_data(scanned({"app": bench_source("control_overwrite")}))
 

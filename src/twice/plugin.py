@@ -33,16 +33,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     if not config.option.twice:
         return
-    from twice.collector import SCAN, Scan
+    from twice.collector import SCAN
+    from twice.scan import Scan, find_problem_with_folder
 
-    scan = Scan(
-        out_dir=_absolute(config, config.option.twice_out),
-        source_root=_absolute(config, config.option.twice_config).parent,
-    )
-    problem = scan.find_problem_with_folder()
+    problem = find_problem_with_folder(_absolute(config, config.option.twice_out))
     if problem:
         raise pytest.UsageError(problem)
-    config.stash[SCAN] = scan
+    config.stash[SCAN] = Scan()
 
 
 def pytest_collect_file(
@@ -59,11 +56,15 @@ def pytest_collect_file(
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
-    if not session.config.option.twice or session.config.option.collectonly:
+    config = session.config
+    if not config.option.twice or config.option.collectonly:
         return
     from twice.collector import SCAN
 
-    session.config.stash[SCAN].finish()
+    config.stash[SCAN].write(
+        out_dir=_absolute(config, config.option.twice_out),
+        source_root=_absolute(config, config.option.twice_config).parent,
+    )
 
 
 def pytest_terminal_summary(
