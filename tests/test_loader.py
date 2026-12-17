@@ -25,20 +25,14 @@ def handler(event, context):
 
 
 @pytest.fixture
-def write(tmp_path, monkeypatch):
-    """Write project files; undo the loader's changes to the import system."""
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    modules_before = dict(sys.modules)
-
+def write(tmp_path, restore_process):
     def write_file(relative_path, source):
         path = tmp_path / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source, encoding="utf-8")
         return path
 
-    yield write_file
-    sys.modules.clear()
-    sys.modules.update(modules_before)
+    return write_file
 
 
 def test_warm_load_keeps_module_state(write):
