@@ -17,6 +17,7 @@ const HAZARDS = {
   TW07b: "a failed message is reported as done",
   TW08: "the lock of a dead run is never released",
   TW09: "the record of the first run expired too early",
+  TW10: "two messages used the same old value",
 };
 
 const VERDICTS = {
@@ -37,6 +38,7 @@ const KINDS = {
   partial_batch: "Error from AWS",
   duplicate: "Repeat",
   concurrent: "Two at the same moment",
+  conflict: "Two different messages",
 };
 
 const ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"];
@@ -85,6 +87,23 @@ function cleanOutcome(handler) {
   return data.outcomes[`${handler}-clean-a`];
 }
 
+/**
+ * Return the run without a fault that a schedule is compared with.
+ *
+ * Two different messages may be handled in either order. The order whose numbers are
+ * nearer to those of the run is the fair one to compare with.
+ */
+function referenceFor(scheduleId) {
+  const { handler, kind } = data.schedules[scheduleId];
+  if (kind !== "conflict") return cleanOutcome(handler);
+  const { numbers } = data.outcomes[scheduleId];
+  const [first, second] = ["ab", "ba"].map((order) => {
+    const outcome = data.outcomes[`${handler}-serial-${order}`];
+    return { outcome, wrong: changedNames(numbers, outcome.numbers).length };
+  });
+  return second.wrong < first.wrong ? second.outcome : first.outcome;
+}
+
 /** List which delivery made each AWS call of a race, such as [1, 2, 2, 1]. */
 function turnsOf(schedule) {
   const racing = schedule.steps.map((step) => step.invocation);
@@ -101,9 +120,10 @@ function faultOf(schedule) {
 function describeMoment(schedule) {
   const fault = faultOf(schedule);
   if (schedule.kind === "duplicate") return "Delivered again after it was handled";
-  if (schedule.kind === "concurrent") {
+  if (schedule.interleaving) {
+    const what = schedule.kind === "conflict" ? "different messages" : "deliveries";
     const order = turnsOf(schedule).join(", ");
-    return `Two deliveries at once, with calls in the order ${order}`;
+    return `Two ${what} at once, with calls in the order ${order}`;
   }
   if (!fault) return "Nothing goes wrong";
   if (fault.kind === "crash_at_end") return "Crash after its last call";
@@ -146,7 +166,8 @@ function changedNames(numbers, cleanNumbers) {
 }
 
 function showNumber(number) {
-  return number === undefined || number === null ? "none" : String(number);
+  if (number === undefined || number === null) return "none";
+  return String(number).replace("-", "\u2212"); // a minus sign, not a hyphen
 }
 
 /** List the calls that changed a number, with the number before and after. */
@@ -168,7 +189,7 @@ function describeChange({ before, after }) {
 
 /** Choose the number to show for a finding: the one that it is about. */
 function numberOf(finding) {
-  const clean = cleanOutcome(finding.handler).numbers;
+  const clean = referenceFor(finding.schedule_id).numbers;
   const changed = changedNames(data.outcomes[finding.schedule_id].numbers, clean);
   const resource = finding.resource.split(":").pop();
   const keyValues = Object.values(finding.key ? JSON.parse(finding.key) : {});
@@ -181,8 +202,8 @@ function numberOf(finding) {
 // The papers on the desk: one slip for each delivery, and a card for the number.
 
 /** List the calls that the handler makes for this batch when nothing goes wrong. */
-function plannedCalls(handler, delivery) {
-  const { calls, deliveries } = cleanOutcome(handler);
+function plannedCalls(schedule, delivery) {
+  const { calls, deliveries } = referenceFor(schedule.id);
   const refs = Object.keys(delivery.receive_counts).join();
   const same = deliveries.find(
     (other) => Object.keys(other.receive_counts).join() === refs,
@@ -196,7 +217,7 @@ function rowsOf(schedule, delivery) {
   const made = calls
     .map((call, index) => ({ ...call, turn: turnText(schedule, index, calls.length) }))
     .filter((call) => call.invocation === delivery.invocation);
-  const planned = plannedCalls(schedule.handler, delivery);
+  const planned = plannedCalls(schedule, delivery);
   // After an error the handler may go another way, and then nothing was left out.
   const isOnPlan = made.every(
     ({ label, line }, index) =>
@@ -427,7 +448,7 @@ function tearLine(scheduleId, select) {
 /** Draw the card that follows one number through a run. */
 function numberCard(scheduleId, name) {
   const outcome = data.outcomes[scheduleId];
-  const clean = cleanOutcome(data.schedules[scheduleId].handler);
+  const clean = referenceFor(scheduleId);
   if (name === undefined) return cardWithoutNumber(scheduleId);
 
   const value = outcome.numbers[name];
@@ -552,7 +573,7 @@ function answerText(scheduleId, name) {
   const { symbol, name: verdict } = judge(scheduleId);
   const outcome = data.outcomes[scheduleId];
   if (verdict === "unknown") return `${symbol} Twice could not judge this run.`;
-  const clean = cleanOutcome(data.schedules[scheduleId].handler).numbers;
+  const clean = referenceFor(scheduleId).numbers;
   const wrong = changedNames(outcome.numbers, clean);
   if (verdict === "right") {
     if (name === undefined) return `${symbol} The same as when nothing goes wrong.`;
@@ -698,7 +719,8 @@ function orderList(timeline, select) {
   ).length;
   const shown = data.timelines[timeline[0]].length;
   const title = "Pick the order of the calls";
-  const hint = "Both deliveries run at once. 1 is a call of the first, 2 of the second.";
+  const what = kind === "conflict" ? "Two different messages" : "Both deliveries";
+  const hint = `${what} run at once. 1 is a call of the first, 2 of the second.`;
   const rest = tried > shown ? ` Twice tried ${tried} orders. These are the first.` : "";
   return el(
     "div",
@@ -733,7 +755,7 @@ function choice(scheduleId, text, content, select) {
 
 function allNumbers(scheduleId) {
   const { numbers } = data.outcomes[scheduleId];
-  const clean = cleanOutcome(data.schedules[scheduleId].handler).numbers;
+  const clean = referenceFor(scheduleId).numbers;
   const names = [...new Set([...Object.keys(clean), ...Object.keys(numbers)])];
   if (!names.length) return el("p", {}, "This handler changes no number.");
   return el(

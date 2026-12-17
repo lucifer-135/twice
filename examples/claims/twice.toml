@@ -1,0 +1,18 @@
+# Two volunteers claim the last bundle of blankets at the same moment. Each handler
+# does the right thing for one message, however often that message is delivered.
+
+[contracts]
+# Requests only notes which messages are done. The effect is the number in Stock.
+"dynamodb:Requests" = "may-duplicate"
+
+[handler.claim_last_bundle]
+entry = "claim_last_bundle.py:handler"
+setup = "setup.py:create_resources"
+messages = "first_claim.json"
+conflict_message = "second_claim.json"
+
+[handler.claim_last_bundle_fixed]
+entry = "claim_last_bundle_fixed.py:handler"
+setup = "setup.py:create_resources"
+messages = "first_claim.json"
+conflict_message = "second_claim.json"

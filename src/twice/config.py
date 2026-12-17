@@ -15,6 +15,7 @@ OPTIONAL_KEYS = {
     "visibility_timeout_seconds",
     "function_timeout_seconds",
     "max_interleavings",
+    "conflict_message",
     "phrases",
     "markers",
     "python_env",
@@ -49,6 +50,8 @@ class HandlerConfig:
     # Two deliveries of 7 calls each already have 3,432 orders, and each one takes a
     # run. All orders of up to 5 calls each fit in here.
     max_interleavings: int = 500
+    # Another message that may arrive at the same moment as the first sample message.
+    conflict_body: str | None = None
     phrases: dict[str, str] = field(default_factory=dict)
     markers: list[str] = field(default_factory=list)
     python_env: str | None = None
@@ -58,6 +61,11 @@ class HandlerConfig:
     def project_root(self) -> Path:
         """The folder whose files count as the project's own code."""
         return self.root or self.entry_file.parent
+
+    @property
+    def all_bodies(self) -> list[str]:
+        """The sample messages, and the conflict message behind them."""
+        return self.bodies + ([self.conflict_body] if self.conflict_body else [])
 
     def __post_init__(self) -> None:
         # Lambda rejects an SQS trigger whose queue would redeliver a message
@@ -122,6 +130,7 @@ def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
     entry_file, entry_function = split_reference(name, "entry", table["entry"])
     setup_file, setup_function = split_reference(name, "setup", table["setup"])
     settings = {key: table[key] for key in OPTIONAL_KEYS & table.keys()}
+    conflict_message = settings.pop("conflict_message", None)
     return HandlerConfig(
         name=name,
         entry_file=root / entry_file,
@@ -129,6 +138,7 @@ def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
         setup_file=root / setup_file,
         setup_function=setup_function,
         bodies=_load_bodies(root / table["messages"]),
+        conflict_body=_load_body(root / conflict_message) if conflict_message else None,
         root=root,
         **settings,
     )
@@ -149,7 +159,15 @@ def _load_bodies(messages_file: Path) -> list[str]:
     messages = json.loads(messages_file.read_text(encoding="utf-8"))
     if not isinstance(messages, list):
         raise ConfigError(f"{messages_file} must hold a JSON list of message bodies")
-    return [
-        message if isinstance(message, str) else json.dumps(message)
-        for message in messages
-    ]
+    return [_body_text(message) for message in messages]
+
+
+def _load_body(message_file: Path) -> str:
+    message = json.loads(message_file.read_text(encoding="utf-8"))
+    if isinstance(message, list):
+        raise ConfigError(f"{message_file} must hold one message body and no list")
+    return _body_text(message)
+
+
+def _body_text(message: object) -> str:
+    return message if isinstance(message, str) else json.dumps(message)

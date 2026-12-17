@@ -1,5 +1,7 @@
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from runs import bench_source, read_json, write_scan_project
@@ -7,11 +9,13 @@ from runs import bench_source, read_json, write_scan_project
 from twice import replay
 from twice.classifier import Finding
 from twice.cli import main
+from twice.config import ConfigError
 from twice.regress import write_regression_test
 from twice.schedules import MessageSpec, Schedule, Step
 
 pytest_plugins = ["pytester"]
 
+EXAMPLE = Path(__file__).parent.parent / "examples" / "claims"
 LEAD = "tw01-crash_after-warm-k1"
 TEST_FILE = "test_twice_tw01_crash_after_warm_k1_v1.py"
 
@@ -54,6 +58,33 @@ def test_concurrent_lead_is_earliest_interleaving(scan, pytester):
     assert read_json(schedule)["interleaving"] == ["i1", "i2", "i2", "i1"]
     [test_file] = folder.glob("*.py")
     pytester.runpytest(test_file).assert_outcomes(failed=1)
+
+
+def test_replay_conflict_schedule(pytester, restore_process):
+    """A race of two messages is judged by both of their orders, as in the scan."""
+    shutil.copytree(EXAMPLE, pytester.path, dirs_exist_ok=True)
+    main(["scan", "claim_last_bundle"])
+    folder = pytester.path / "twice-report" / "regression"
+    schedule = folder / "claim_last_bundle-conflict-cold-o3.json"
+
+    [violation] = replay(schedule, "twice.toml")
+
+    assert (violation.verdict, violation.resource) == ("CONFLICT", "dynamodb:Stock")
+    fixed = (EXAMPLE / "claim_last_bundle_fixed.py").read_text(encoding="utf-8")
+    (pytester.path / "claim_last_bundle.py").write_text(fixed, encoding="utf-8")
+    assert replay(schedule, "twice.toml") == []
+
+
+def test_replay_names_a_second_message_that_is_gone(pytester, restore_process):
+    shutil.copytree(EXAMPLE, pytester.path, dirs_exist_ok=True)
+    main(["scan", "claim_last_bundle"])
+    folder = pytester.path / "twice-report" / "regression"
+    config = pytester.path / "twice.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace("conflict_message", "# was"), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="has no conflict_message"):
+        replay(folder / "claim_last_bundle-conflict-cold-o3.json", "twice.toml")
 
 
 def test_generated_test_says_what_it_guards(scan):

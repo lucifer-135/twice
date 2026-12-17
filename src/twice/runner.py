@@ -119,7 +119,7 @@ class _Run:
             spec.ref: SqsMessage(
                 ref=spec.ref,
                 message_id=spec.message_id,
-                body=cfg.bodies[spec.body_index],
+                body=cfg.all_bodies[spec.body_index],
                 attributes={
                     "SentTimestamp": sent_at,
                     "ApproximateFirstReceiveTimestamp": sent_at,

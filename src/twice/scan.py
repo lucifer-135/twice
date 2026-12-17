@@ -14,23 +14,28 @@ from twice.classifier import (
     group_findings,
     message_id_risks,
 )
-from twice.config import HandlerConfig
+from twice.config import ConfigError, HandlerConfig
+from twice.conflict import judge_conflict, run_serial
 from twice.contracts import detect_idempotency_tables
 from twice.coverage import (
     CoverageStats,
     count_interleavings,
     coverage_line,
+    covers_every_order,
     list_unexplored,
 )
-from twice.oracle import Mask, Violation, compute_mask, judge
+from twice.oracle import CONFLICT, Mask, Violation, compute_mask, judge
 from twice.outcomes import Outcome, outcome_of, write_redacted_json
 from twice.report.writer import write_report
 from twice.runner import RunResult, run_clean, run_schedule
 from twice.schedules import (
     CONCURRENT,
+    TWO_MESSAGES,
     Schedule,
     clean_schedule,
+    enumerate_conflicts,
     enumerate_schedules,
+    serial_schedule,
 )
 
 CLOCK_START = datetime.fromisoformat("2026-12-17T08:00:00+05:30")
@@ -52,12 +57,17 @@ class HandlerFails(Exception):
 
 @dataclass(frozen=True)
 class Reference:
-    """What a handler does when nothing goes wrong."""
+    """What a handler does when nothing goes wrong.
+
+    Two different messages may come in either order. Then `clean` is the run that
+    starts with the first one, and `reverse` is the other run.
+    """
 
     clean: RunResult
     mask: Mask
     idempotency_tables: set[str]
     unmodeled: list[str]
+    reverse: RunResult | None = None
 
 
 @dataclass(frozen=True)
@@ -181,22 +191,30 @@ class Scan:
             out_dir=out_dir,
             source_root=source_root,
             messages={
-                name: planned.cfg.bodies for name, planned in self._planned.items()
+                name: planned.cfg.all_bodies for name, planned in self._planned.items()
             },
         )
 
     def _describe_coverage(self, planned: PlannedScan, findings: list[Finding]) -> str:
         judged = self._outcomes.keys() - self._unmodeled.keys()
-        one_at_a_time = [one for one in planned.schedules if one.kind != CONCURRENT]
-        at_once = [one for one in planned.schedules if one.kind == CONCURRENT]
+        at_once, conflicts = (
+            [one for one in planned.schedules if one.kind == kind]
+            for kind in (CONCURRENT, TWO_MESSAGES)
+        )
+        one_at_a_time = [one for one in planned.schedules if not one.interleaving]
+        call_counts = {name: len(self._outcomes[name].calls) for name in judged}
         stats = CoverageStats(
             single_fault_run=sum(one.id in judged for one in one_at_a_time),
             single_fault_total=len(one_at_a_time),
             interleavings_run=sum(one.id in judged for one in at_once),
-            interleavings_total=count_interleavings(planned.single_call_count),
+            interleavings_total=count_interleavings(
+                planned.single_call_count, planned.single_call_count
+            ),
             cap=planned.cfg.max_interleavings,
             reduction_applied=False,
-            not_explored=list_unexplored(planned.cfg),
+            not_explored=list_unexplored(
+                planned.cfg, covers_every_order(conflicts, call_counts)
+            ),
         )
         own_findings = [one for one in findings if one.handler == planned.cfg.name]
         return coverage_line(stats, len(own_findings))
@@ -223,6 +241,7 @@ class HandlerScan:
         self._cfg = cfg
         self._contracts = contracts
         self._scan = scan
+        self._conflict_reference: Reference | None = None
 
     def list_schedules(self) -> list[Schedule]:
         """Run the handler with nothing going wrong, and list what it must survive."""
@@ -233,6 +252,13 @@ class HandlerScan:
             clean_call_count=_count_first_calls(self._reference.clean),
             single_call_count=single_call_count,
         )
+        if self._cfg.conflict_body:
+            self._conflict_reference = self._run_serial()
+            schedules += enumerate_conflicts(
+                self._cfg,
+                first_calls=_count_first_calls(self._conflict_reference.clean),
+                second_calls=_count_first_calls(self._conflict_reference.reverse),
+            )
         self._scan.add_handler(PlannedScan(self._cfg, schedules, single_call_count))
         return schedules
 
@@ -268,6 +294,49 @@ class HandlerScan:
             self._scan.add_risks(message_id_risks(first, cfg, message_ids))
         return reference
 
+    def _run_serial(self) -> Reference:
+        """Run the two conflicting messages in both orders, each at two times."""
+        (ab, later_ab), (ba, later_ba) = (
+            [
+                run_serial(self._cfg, order, start)
+                for start in (CLOCK_START, CLOCK_START + CLEAN_RUN_DISTANCE)
+            ]
+            for order in ("ab", "ba")
+        )
+        runs = (ab, later_ab, ba, later_ba)
+        unmodeled = [target for run in runs for target in run.unmodeled]
+        if not unmodeled:
+            self._check_that_conflict_message_works(ba)
+
+        reference = Reference(
+            clean=ab,
+            mask=compute_mask(ab, later_ab).joined_with(compute_mask(ba, later_ba)),
+            idempotency_tables=(
+                detect_idempotency_tables(ab) | detect_idempotency_tables(ba)
+            ),
+            unmodeled=list(dict.fromkeys(unmodeled)),
+            reverse=ba,
+        )
+        for order, run in (("ab", ab), ("ba", ba)):
+            verdicts = [UNMODELED] if unmodeled else []
+            self._record(serial_schedule(self._cfg, order), run, reference, verdicts)
+        return reference
+
+    def _check_that_conflict_message_works(self, ba: RunResult) -> None:
+        """Check the message that comes first in this run, so nothing stood in its way.
+
+        If it always failed, both orders would end like the first message alone, and
+        no conflict could ever show.
+        """
+        first = ba.invocations[0]
+        if first.outcome == "returned" and "m2" not in ba.dlq:
+            return
+        reason = first.error or "it was not handled"
+        raise HandlerFails(
+            f"{self._cfg.name} with its conflict_message fails without any fault, so "
+            f"there is nothing to compare with: {reason}"
+        )
+
     def _check_that_it_works(self, clean: RunResult) -> None:
         # A handler that always fails ends each schedule in the same state as the
         # clean run, so every schedule would pass.
@@ -286,10 +355,11 @@ class HandlerScan:
 
     def run(self, schedule: Schedule) -> None:
         """Run and judge one schedule, and raise ScheduleFailure for a finding."""
-        if self._reference.unmodeled:
-            self._fail_as_unmodeled(schedule, self._reference.unmodeled)
+        reference = self._reference_for(schedule)
+        if reference.unmodeled:
+            self._fail_as_unmodeled(schedule, reference.unmodeled)
         try:
-            self._run_and_judge(schedule)
+            self._run_and_judge(schedule, reference)
         except ScheduleFailure:
             raise
         except Exception as error:
@@ -298,34 +368,44 @@ class HandlerScan:
             self._scan.add_unmodeled(schedule, [reason])
             raise
 
-    def _run_and_judge(self, schedule: Schedule) -> None:
+    def _reference_for(self, schedule: Schedule) -> Reference:
+        if schedule.kind != TWO_MESSAGES:
+            return self._reference
+        if self._conflict_reference is None:
+            raise ConfigError(
+                f"handler.{self._cfg.name} has no conflict_message, and the schedule "
+                f"{schedule.id} needs one"
+            )
+        return self._conflict_reference
+
+    def _run_and_judge(self, schedule: Schedule, reference: Reference) -> None:
         run = run_schedule(schedule, self._cfg, CLOCK_START)
         if run.unmodeled:
-            self._record(schedule, run, self._reference, [UNMODELED])
+            self._record(schedule, run, reference, [UNMODELED])
             self._fail_as_unmodeled(schedule, run.unmodeled)
 
-        violations = judge(
-            self._reference.clean,
-            run,
-            self._reference.mask,
-            self._contracts,
-            self._reference.idempotency_tables,
-        )
+        violations = self._judge(run, reference)
         verdicts = [violation.verdict for violation in violations]
-        self._record(schedule, run, self._reference, verdicts)
+        self._record(schedule, run, reference, verdicts)
         if not violations:
             return
         self._scan.add_failed_run(
-            FailedRun(schedule, run, violations, self._cfg, self._reference)
+            FailedRun(schedule, run, violations, self._cfg, reference)
         )
         phrases = self._cfg.phrases
         raise ScheduleFailure(
             "\n".join(
-                f"{consequence_sentence(violation, self._reference.clean, phrases)}\n"
+                f"{consequence_sentence(violation, reference.clean, phrases)}\n"
                 f"  {_describe(violation)}"
                 for violation in violations
             )
         )
+
+    def _judge(self, run: RunResult, reference: Reference) -> list[Violation]:
+        rules = (reference.mask, self._contracts, reference.idempotency_tables)
+        if reference.reverse:
+            return judge_conflict(reference.clean, reference.reverse, run, *rules)
+        return judge(reference.clean, run, *rules)
 
     def _fail_as_unmodeled(self, schedule: Schedule, targets: list[str]) -> None:
         self._scan.add_unmodeled(schedule, targets)
@@ -369,7 +449,10 @@ def _count_first_calls(run: RunResult) -> int:
 def _describe(violation: Violation) -> str:
     where = " ".join(filter(None, (violation.resource, violation.key)))
     ending = ", and a message is in the dead-letter queue" if violation.dlq else ""
+    expected_in = (
+        "one after the other" if violation.verdict == CONFLICT else "in the clean run"
+    )
     return (
-        f"{violation.verdict} {where}: {violation.clean_count} in the clean run, "
+        f"{violation.verdict} {where}: {violation.clean_count} {expected_in}, "
         f"{violation.faulted_count} in this run{ending}"
     )

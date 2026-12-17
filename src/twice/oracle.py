@@ -13,6 +13,8 @@ from twice.runner import RunResult
 DUPLICATED = "DUPLICATED"
 LOST = "LOST"
 DIVERGED = "DIVERGED"
+# Two messages at the same time gave what neither order of them gives.
+CONFLICT = "CONFLICT"
 
 # Takes the place of the item key in a mask path when the keys are random.
 ANY_KEY = "*"
@@ -33,6 +35,11 @@ class Mask:
 
     paths: Set[str]
     multiset_tables: Set[str] = frozenset()
+
+    def joined_with(self, other: "Mask") -> "Mask":
+        return Mask(
+            self.paths | other.paths, self.multiset_tables | other.multiset_tables
+        )
 
 
 @dataclass(frozen=True)

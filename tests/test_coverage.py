@@ -1,5 +1,7 @@
+import json
+
 import pytest
-from runs import read_json, write_scan_project
+from runs import REQUEST, read_json, write_scan_project
 
 from twice.cli import main
 from twice.coverage import CoverageStats, coverage_line
@@ -89,3 +91,48 @@ def handler(event, context):
 """
 
     assert "and 6 of 6 two-delivery interleavings" in scan({"app": source})["app"]
+
+
+CLAIM = """
+import json
+import boto3
+
+dynamodb = boto3.client("dynamodb")
+
+def handler(event, context):
+    request = json.loads(event["Records"][0]["body"])
+    key = {"depot_id": {"S": request["depot_id"]}}
+    depot = dynamodb.get_item(TableName="Stock", Key=key)["Item"]
+    if "claimed_by" not in depot:
+        dynamodb.update_item(
+            TableName="Stock",
+            Key=key,
+            UpdateExpression="SET claimed_by = :volunteer",
+            ExpressionAttributeValues={":volunteer": {"S": request["request_id"]}},
+        )
+"""
+READS_AGAIN = """    elif depot["claimed_by"]["S"] != request["request_id"]:
+        for _ in range(3):
+            dynamodb.get_item(TableName="Stock", Key=key)
+"""
+
+
+def test_conflict_changes_the_coverage_line(scan, tmp_path):
+    """The two given messages were tried in every order, and no others were."""
+    other = json.dumps(json.loads(REQUEST) | {"request_id": "r-1002"})
+    (tmp_path / "other.json").write_text(other, encoding="utf-8")
+    both = 'conflict_message = "other.json"'
+
+    plain = scan({"app": CLAIM})["app"]
+    tried = scan({"app": CLAIM}, settings=both)["app"]
+    capped = scan({"app": CLAIM}, settings=f"{both}\nmax_interleavings = 5")["app"]
+    longer = scan({"app": CLAIM + READS_AGAIN}, settings=both)["app"]
+
+    open_races = "races between two different messages"
+    assert open_races in plain
+    assert open_races not in tried
+    assert "races between messages other than the two given" in tried
+    assert tried.split(" single-fault")[0] == plain.split(" single-fault")[0]
+    # Some orders are missing, or were tried for a part of the calls only.
+    assert open_races in capped
+    assert open_races in longer

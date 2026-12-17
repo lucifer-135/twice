@@ -14,6 +14,7 @@ INVOCATION = "invocation"
 BASELINES = (NAIVE, INVOCATION)
 PARTIAL_BATCH = "partial_batch"
 CONCURRENT = "concurrent"
+TWO_MESSAGES = "conflict"
 CALL_FAULTS = (
     FaultKind.CRASH_BEFORE,
     FaultKind.CRASH_AFTER,
@@ -25,7 +26,7 @@ CALL_FAULTS = (
 
 @dataclass(frozen=True)
 class MessageSpec:
-    """A message of a schedule. `body_index` picks one of the sample messages."""
+    """A message of a schedule. `body_index` picks one of the config's `all_bodies`."""
 
     ref: str
     body_index: int
@@ -136,6 +137,53 @@ def enumerate_schedules(
     return schedules
 
 
+def enumerate_conflicts(
+    cfg: HandlerConfig, first_calls: int, second_calls: int
+) -> list[Schedule]:
+    """List the orders in which two different messages can be handled at once.
+
+    The counts are the AWS calls that the handler makes for each message alone. If it
+    makes none for one of them, that message cannot get in the way of the other.
+    """
+    if not first_calls or not second_calls:
+        return []
+    orders = interleavings(first_calls, second_calls, cap=cfg.max_interleavings)
+    messages = _conflicting_messages(cfg)
+    return [
+        Schedule(
+            id=f"{cfg.name}-{TWO_MESSAGES}-cold-o{number}",
+            handler=cfg.name,
+            kind=TWO_MESSAGES,
+            env="cold",
+            messages=messages,
+            steps=[
+                Step("deliver", "i1", [messages[0].ref]),
+                Step("deliver", "i2", [messages[1].ref]),
+            ],
+            interleaving=order,
+        )
+        for number, order in enumerate(orders, start=1)
+    ]
+
+
+def serial_schedule(cfg: HandlerConfig, order: str) -> Schedule:
+    """Deliver the two conflicting messages one after the other: "ab" or "ba"."""
+    messages = _conflicting_messages(cfg)
+    in_order = messages if order == "ab" else messages[::-1]
+    return Schedule(
+        id=f"{cfg.name}-serial-{order}",
+        handler=cfg.name,
+        kind="clean",
+        # As in a conflict, where each message gets an environment of its own.
+        env="cold",
+        messages=messages,
+        steps=[
+            Step("deliver", f"i{number}", [message.ref])
+            for number, message in enumerate(in_order, start=1)
+        ],
+    )
+
+
 def belongs_to_baseline(schedule: Schedule, baseline: str) -> bool:
     """Say whether a simpler test would run this schedule too.
 
@@ -243,3 +291,9 @@ def _messages(cfg: HandlerConfig) -> list[MessageSpec]:
         MessageSpec(ref=f"m{number}", body_index=number - 1, message_id=f"m{number}-a")
         for number in range(1, len(cfg.bodies) + 1)
     ]
+
+
+def _conflicting_messages(cfg: HandlerConfig) -> list[MessageSpec]:
+    """Return the first sample message and the conflict message."""
+    last = len(cfg.all_bodies) - 1
+    return [MessageSpec("m1", 0, "m1-a"), MessageSpec("m2", last, "m2-a")]

@@ -17,16 +17,19 @@ from twice.effects import (
     state_writes,
 )
 from twice.faults import FaultKind
-from twice.oracle import DUPLICATED, LOST, Violation
+from twice.oracle import CONFLICT, DUPLICATED, LOST, Violation
 from twice.recorder import CallRecord
 from twice.runner import RunResult
 from twice.schedules import CONCURRENT, PARTIAL_BATCH, Schedule
 from twice.sqs_model import parse_batch_response
 
 RISK = "RISK"
+# Services whose content can end wrong. The others receive messages.
+STORES = ("dynamodb", "s3")
 
 # The more specific mechanism comes first.
 PRECEDENCE = [
+    "TW10",
     "TW07a",
     "TW07b",
     "TW08",
@@ -244,6 +247,11 @@ def _is_failure_unreported(evidence: Evidence) -> bool:
     )
 
 
+def _is_conflict(evidence: Evidence) -> bool:
+    """TW10: two different messages used the same old value."""
+    return evidence.violation.verdict == CONFLICT
+
+
 # TW05 is missing here, because message_id_risks finds it without a violation.
 RULES: dict[str, Callable[[Evidence], bool]] = {
     "TW01": _is_repeated_effect,
@@ -255,6 +263,7 @@ RULES: dict[str, Callable[[Evidence], bool]] = {
     "TW07b": _is_failure_unreported,
     "TW08": _is_locked_by_powertools,
     "TW09": _is_record_expired,
+    "TW10": _is_conflict,
 }
 
 
@@ -435,6 +444,13 @@ def consequence_sentence(
     violation: Violation, clean: RunResult, phrases: dict[str, str]
 ) -> str:
     """Say in plain words what happened, such as "40 blankets taken out twice"."""
+    service, _, name = violation.resource.partition(":")
+    if violation.verdict == CONFLICT:
+        if service in STORES:
+            return (
+                f"{name} ended in a state that neither order of the two messages gives"
+            )
+        return f"{name} received messages that neither order gives"
     effect = _describe_effect(violation, clean, phrases)
     if violation.verdict == DUPLICATED:
         return f"{effect} twice"
@@ -454,7 +470,7 @@ def _describe_effect(
     if phrase:
         return phrase
     service, _, name = violation.resource.partition(":")
-    if service in ("dynamodb", "s3"):
+    if service in STORES:
         return f"{name} updated"
     return f"Notification to {name} sent"
 

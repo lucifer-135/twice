@@ -4,14 +4,13 @@ import math
 from dataclasses import dataclass
 
 from twice.config import HandlerConfig
-from twice.schedules import unexplored_kinds
+from twice.schedules import Schedule, unexplored_kinds
 
-NEVER_EXPLORED = [
-    "two faults in one run",
-    "faults on paths the clean run did not take",
-    "races between two different messages",
-    "HTTP and other unmodelled calls",
-]
+TWO_FAULTS = "two faults in one run"
+OTHER_PATHS = "faults on paths the clean run did not take"
+RACES_OF_MESSAGES = "races between two different messages"
+OTHER_RACES_OF_MESSAGES = "races between messages other than the two given"
+UNMODELED_CALLS = "HTTP and other unmodelled calls"
 
 
 @dataclass(frozen=True)
@@ -48,11 +47,37 @@ def coverage_line(stats: CoverageStats, findings: int) -> str:
     )
 
 
-def count_interleavings(call_count: int) -> int:
-    """Count the orders of two deliveries that make this many calls each."""
-    # Without a call there is nothing to put in order.
-    return math.comb(2 * call_count, call_count) if call_count else 0
+def count_interleavings(first_calls: int, second_calls: int) -> int:
+    """Count the orders of two deliveries that make this many calls."""
+    if not first_calls or not second_calls:
+        # There is nothing to put in order.
+        return 0
+    return math.comb(first_calls + second_calls, first_calls)
 
 
-def list_unexplored(cfg: HandlerConfig) -> list[str]:
-    return NEVER_EXPLORED + unexplored_kinds(cfg)
+def covers_every_order(conflicts: list[Schedule], call_counts: dict[str, int]) -> bool:
+    """Say whether two different messages were tried in every order of their calls.
+
+    `call_counts` maps the ID of each judged schedule to the calls of its run. A race
+    can send a handler another way, where it makes more calls than its schedule lists.
+    Twice ran those in one order only.
+    """
+    if not conflicts:
+        return False
+    order = conflicts[0].interleaving
+    total = count_interleavings(order.count("i1"), order.count("i2"))
+    return len(conflicts) == total and all(
+        conflict.id in call_counts
+        and call_counts[conflict.id] <= len(conflict.interleaving)
+        for conflict in conflicts
+    )
+
+
+def list_unexplored(cfg: HandlerConfig, covers_conflict: bool) -> list[str]:
+    return [
+        TWO_FAULTS,
+        OTHER_PATHS,
+        OTHER_RACES_OF_MESSAGES if covers_conflict else RACES_OF_MESSAGES,
+        UNMODELED_CALLS,
+        *unexplored_kinds(cfg),
+    ]
