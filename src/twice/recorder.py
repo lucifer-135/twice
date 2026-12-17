@@ -182,7 +182,7 @@ class Recorder:
         via_powertools = False
         frame = sys._getframe(1)
         while frame:
-            if _is_project_file(frame.f_code.co_filename, self._project_root):
+            if is_project_file(frame.f_code.co_filename, self._project_root):
                 return frame.f_code.co_filename, frame.f_lineno, via_powertools
             module = frame.f_globals.get("__name__", "")
             if module.split(".")[0] == "aws_lambda_powertools":
@@ -193,7 +193,8 @@ class Recorder:
 
 
 @lru_cache(maxsize=None)
-def _is_project_file(filename: str, project_root: Path) -> bool:
+def is_project_file(filename: str, project_root: Path) -> bool:
+    """Say whether a file is the project's own code and not an installed library."""
     if filename.startswith("<"):  # generated code, such as "<string>"
         return False
     path = Path(filename).resolve()
