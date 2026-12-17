@@ -136,3 +136,15 @@ def test_load_config_rejects_unknown_contract(write_config):
         match="dynamodb:AuditLog.*must-hapen.*exactly-once, must-happen, may-duplicate",
     ):
         load_config(path)
+
+
+def test_load_config_rejects_a_handler_name_that_is_no_file_name(write_config):
+    """Reports are named after the handler, so "../x" would leave their folder."""
+    path = write_config()
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("handler.orders", 'handler."../x"'),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="letters, digits, _ and -"):
+        load_config(path)

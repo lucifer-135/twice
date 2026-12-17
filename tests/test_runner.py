@@ -2,6 +2,7 @@ import os
 import socket
 
 import pytest
+from botocore.loaders import JSONFileLoader
 from runs import CLOCK_START, clean, run
 
 PUT_LOG_ITEM = """
@@ -310,6 +311,23 @@ def test_profile_that_is_not_configured_does_not_matter(project, monkeypatch):
 
     assert outcomes(clean(project(READ_REGIONS))) == ["returned"]
     assert os.environ["AWS_PROFILE"] == "does-not-exist"
+
+
+def test_second_run_does_not_read_the_service_models_again(project, monkeypatch):
+    """Reading them takes longer than the rest of a run."""
+    cfg = project("def handler(event, context): pass\n")
+    clean(cfg)
+    read_files = []
+    original = JSONFileLoader.load_file
+
+    def note_file(loader, path):
+        read_files.append(path)
+        return original(loader, path)
+
+    monkeypatch.setattr(JSONFileLoader, "load_file", note_file)
+    clean(cfg)
+
+    assert read_files == []
 
 
 def test_endless_queue_stops_at_the_drain_limit(project, monkeypatch):

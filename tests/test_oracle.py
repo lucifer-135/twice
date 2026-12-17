@@ -1,6 +1,5 @@
 import pytest
-from conftest import BENCH
-from runs import clean, run
+from runs import BENCH, clean, run
 
 from twice import oracle
 from twice.effects import Snapshot

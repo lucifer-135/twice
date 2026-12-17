@@ -1,0 +1,139 @@
+import os
+import subprocess
+import sys
+
+import pytest
+from runs import bench_source, read_json, write_scan_project
+
+from twice.cli import main
+
+CALL_A_WEBSITE = """
+import urllib.request
+
+def handler(event, context):
+    urllib.request.urlopen("http://example.com")
+"""
+
+
+@pytest.fixture
+def scan(tmp_path, restore_process):
+    """Run `twice scan` on a project that holds these handlers."""
+
+    def run(sources, *handlers):
+        config_path = write_scan_project(tmp_path, sources)
+        report = tmp_path / "report"
+        return main(
+            ["scan", "--config", str(config_path), "--out", str(report), *handlers]
+        )
+
+    return run
+
+
+def scan_in_subprocess(folder, **environment):
+    return subprocess.run(
+        [sys.executable, "-m", "twice", "scan"],
+        cwd=folder,
+        env=environment,
+        capture_output=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (bench_source("tw01_blanket_dispatch"), 1),
+        (bench_source("control_overwrite"), 0),
+        (CALL_A_WEBSITE, 2),
+        ("def handler(event, context): raise ValueError", 2),
+    ],
+    ids=["finding", "no finding", "unmodeled", "fails without a fault"],
+)
+def test_scan_exit_codes(scan, source, expected):
+    assert scan({"app": source}) == expected
+
+
+def test_scan_names_the_unmodeled_host(scan, tmp_path):
+    scan({"app": CALL_A_WEBSITE})
+
+    unmodeled = read_json(tmp_path, "report", "unmodeled.json")
+    assert set(map(tuple, unmodeled.values())) == {("example.com:80",)}
+
+
+def test_scan_without_config_exits_with_2(tmp_path, capsys):
+    missing = tmp_path / "twice.toml"
+
+    assert main(["scan", "--config", str(missing)]) == 2
+    assert "twice.toml" in capsys.readouterr().err
+
+
+def test_scan_runs_only_the_named_handler(scan, tmp_path):
+    sources = {
+        name: bench_source(name)
+        for name in ("control_overwrite", "tw01_blanket_dispatch")
+    }
+
+    assert scan(sources, "control_overwrite") == 0
+    outcomes = (tmp_path / "report" / "outcomes").iterdir()
+    assert all(path.name.startswith("control_overwrite") for path in outcomes)
+    assert scan(sources, "no_such_handler") == 2
+
+
+def test_second_scan_replaces_results_and_keeps_the_aws_proof(scan, tmp_path):
+    report = tmp_path / "report"
+    scan({"old": bench_source("control_overwrite")})
+    for folder in ("confirm", "hazards"):
+        (report / folder).mkdir()
+        (report / folder / "proof.json").write_text("{}", encoding="utf-8")
+
+    scan({"new": bench_source("control_overwrite")})
+
+    assert not (report / "outcomes" / "old-clean-a.json").exists()
+    assert (report / "outcomes" / "new-clean-a.json").exists()
+    assert (report / "confirm" / "proof.json").exists()
+    assert (report / "hazards" / "proof.json").exists()
+
+
+def test_scan_refuses_to_empty_a_folder_that_is_no_report(scan, tmp_path):
+    own_file = tmp_path / "report" / "schedules" / "buses.json"
+    own_file.parent.mkdir(parents=True)
+    own_file.write_text("{}", encoding="utf-8")
+
+    assert scan({"app": bench_source("control_overwrite")}) == 2
+    assert own_file.exists()
+
+
+def test_scan_works_without_aws_config(tmp_path):
+    write_scan_project(
+        tmp_path, {"tw01_blanket_dispatch": bench_source("tw01_blanket_dispatch")}
+    )
+    environment = {
+        name: value for name, value in os.environ.items() if "AWS_" not in name
+    }
+
+    finished = scan_in_subprocess(
+        tmp_path,
+        **environment,
+        AWS_CONFIG_FILE=str(tmp_path / "missing"),
+        AWS_SHARED_CREDENTIALS_FILE=str(tmp_path / "missing"),
+    )
+
+    output = finished.stdout.decode("utf-8")
+    assert finished.returncode == 1, output
+    assert "warning" not in output
+
+
+def test_cli_survives_cp1252_console(tmp_path):
+    source = bench_source("tw01_blanket_dispatch").replace(
+        "def handler(event, context):\n",
+        "def handler(event, context):\n    print('\\u20b9499')\n",
+    )
+    write_scan_project(tmp_path, {"app": source}, phrase="₹{delta} debited")
+
+    finished = scan_in_subprocess(
+        tmp_path, **os.environ | {"PYTHONIOENCODING": "cp1252"}
+    )
+
+    assert finished.returncode == 1
+    assert "₹499" in finished.stdout.decode("utf-8")
+    assert b"UnicodeEncodeError" not in finished.stderr

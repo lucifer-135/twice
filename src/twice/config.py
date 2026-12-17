@@ -1,6 +1,7 @@
 """Reads twice.toml, the file that describes the handlers to test."""
 
 import json
+import re
 import tomllib
 from dataclasses import dataclass, field
 from enum import Enum
@@ -100,6 +101,9 @@ def _check_contracts(contracts: dict[str, str]) -> None:
 
 
 def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        # The name becomes part of file names and of pytest node IDs.
+        raise ConfigError(f"handler.{name!r}: use only letters, digits, _ and -")
     missing = REQUIRED_KEYS - table.keys()
     if missing:
         raise ConfigError(f"handler.{name}: missing {', '.join(sorted(missing))}")

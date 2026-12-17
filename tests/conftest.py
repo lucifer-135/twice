@@ -1,15 +1,12 @@
 import os
 import sys
-from pathlib import Path
 
 import pytest
 from moto import mock_aws
+from runs import BENCH, REQUEST
 
 from twice.config import HandlerConfig
 from twice.loader import load_handler
-
-BENCH = Path(__file__).parent.parent / "bench"
-REQUEST = '{"request_id": "r-1001", "depot_id": "d-1", "quantity": 40}'
 
 CREATE_LOG_TABLE = """
 import boto3

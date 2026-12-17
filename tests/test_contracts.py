@@ -1,6 +1,5 @@
 import pytest
-from conftest import BENCH
-from runs import clean
+from runs import BENCH, clean
 
 from twice.contracts import Contract, contract_for, detect_idempotency_tables
 from twice.effects import EffectClass

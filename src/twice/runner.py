@@ -7,7 +7,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 
+import botocore.session
 from moto import mock_aws
 
 from twice.clock import VirtualClock
@@ -25,7 +27,10 @@ DEFAULT_REGION = "ap-south-1"
 
 @dataclass(frozen=True)
 class InvocationLog:
-    """One delivery that took place. `outcome` is returned, raised or crashed."""
+    """One delivery that took place. `outcome` is returned, raised or crashed.
+
+    `error` is the type and the message of an exception that the handler raised.
+    """
 
     id: str
     receive_counts: dict[str, int]
@@ -33,6 +38,7 @@ class InvocationLog:
     outcome: str
     exception_type: str | None
     response: object
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,7 @@ def run_schedule(
     blocked_targets: list[str] = []
     with (
         _lambda_environment() as region,
+        _shared_service_models(),
         mock_aws(),
         VirtualClock(clock_start) as clock,
         _blocked_network(blocked_targets),
@@ -205,7 +212,8 @@ class _Run:
         context = FakeContext(
             self._cfg.name, self._cfg.function_timeout_seconds, self._clock.now
         )
-        outcome, exception_type, response = "returned", None, None
+        outcome, response = "returned", None
+        exception: Exception | None = None
         set_current_invocation(invocation)
         try:
             with self._recorder:
@@ -213,17 +221,18 @@ class _Run:
         except (TwiceCrash, SystemExit):
             outcome = "crashed"
         except Exception as error:
-            outcome, exception_type = "raised", type(error).__name__
+            outcome, exception = "raised", error
 
         if outcome != "crashed" and self._died(invocation):
-            outcome, exception_type, response = "crashed", None, None
+            outcome, exception, response = "crashed", None, None
         return InvocationLog(
             id=invocation,
             receive_counts={entry.message.ref: entry.receive_count for entry in batch},
             started_at=self._started_at,
             outcome=outcome,
-            exception_type=exception_type,
+            exception_type=type(exception).__name__ if exception else None,
             response=response,
+            error=f"{type(exception).__name__}: {exception}" if exception else None,
         )
 
     def _died(self, invocation: str) -> bool:
@@ -278,6 +287,24 @@ def _lambda_environment() -> Iterator[str]:
         os.environ.clear()
         os.environ.update(environment)
         sys.path[:] = path
+
+
+@contextmanager
+def _shared_service_models() -> Iterator[None]:
+    """Keep botocore's service descriptions in memory from one run to the next.
+
+    Every run gets a new boto3 session, and each session would read them from disk
+    again, which takes longer than the rest of the run.
+    """
+    original = botocore.session.create_loader
+    botocore.session.create_loader = _cached_loader
+    try:
+        yield
+    finally:
+        botocore.session.create_loader = original
+
+
+_cached_loader = lru_cache(maxsize=None)(botocore.session.create_loader)
 
 
 @contextmanager

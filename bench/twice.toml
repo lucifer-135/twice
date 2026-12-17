@@ -1,0 +1,17 @@
+[handler.tw01_blanket_dispatch]
+entry = "handlers/tw01_blanket_dispatch.py:handler"
+setup = "setup_depot.py:create_resources"
+messages = "messages/requests.json"
+
+[handler.tw01_blanket_dispatch.phrases]
+"dynamodb:Stock" = "{delta} blankets taken out"
+"sns:drive-events" = "Van notice sent"
+
+[handler.tw01_blanket_dispatch_fixed]
+entry = "handlers/tw01_blanket_dispatch_fixed.py:handler"
+setup = "setup_depot.py:create_resources"
+messages = "messages/requests.json"
+
+[handler.tw01_blanket_dispatch_fixed.phrases]
+"dynamodb:Stock" = "{delta} blankets taken out"
+"sns:drive-events" = "Van notice sent"
