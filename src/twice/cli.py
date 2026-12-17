@@ -48,9 +48,10 @@ def _scan(config: Path, out: Path, handlers: list[str]) -> int:
         return CANNOT_JUDGE
     targets = [f"{config}::{handler}" for handler in handlers] or [str(config)]
     options = ["--twice", "--twice-config", str(config), "--twice-out", str(out)]
-    # Each failure is printed in full, so no summary has to repeat the names. The
+    # The plugin prints one line for each bug instead of one for each schedule. The
     # warning says that Twice itself was imported before pytest, which is harmless.
-    options += ["-q", "-rN", "-W", "ignore::pytest.PytestAssertRewriteWarning"]
+    options += ["-q", "--tb=no", "-rN"]
+    options += ["-W", "ignore::pytest.PytestAssertRewriteWarning"]
     exit_code = pytest.main([*options, *targets])
     if exit_code not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
         return CANNOT_JUDGE

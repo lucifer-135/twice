@@ -36,6 +36,8 @@ def test_clean_run_blanket_dispatch(blanket_dispatch):
     assert outcomes(result) == ["returned"]
     assert [call.operation for call in result.calls] == ["UpdateItem"]
     assert result.warnings == result.unmodeled == []
+    before = result.initial_snapshot.tables["Stock"]['{"depot_id": "d-1"}']
+    assert before["blankets"] == 80
 
 
 def test_clean_run_delivers_every_sample_message_in_batches(project):

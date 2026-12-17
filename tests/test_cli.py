@@ -5,6 +5,7 @@ import sys
 import pytest
 from runs import bench_source, read_json, write_scan_project
 
+from twice import collector
 from twice.cli import main
 
 CALL_A_WEBSITE = """
@@ -53,8 +54,40 @@ def test_scan_exit_codes(scan, source, expected):
     assert scan({"app": source}) == expected
 
 
-def test_scan_names_the_unmodeled_host(scan, tmp_path):
+def test_scan_prints_each_bug_once(scan, capsys):
+    scan({"tw01": bench_source("tw01_blanket_dispatch")})
+
+    output = capsys.readouterr().out
+    [line] = [line for line in output.splitlines() if "40 blankets taken" in line]
+    # Warm and cold: every schedule except crash_before and error, which fail
+    # before the write.
+    assert line == (
+        "40 blankets taken out twice  TW01  tw01.py:14  "
+        "tw01-crash_after-warm-k1-v1  seen in 10 schedules"
+    )
+
+
+def test_scan_says_why_a_handler_cannot_be_judged(scan, capsys):
+    scan({"app": "def handler(event, context): raise ValueError('no key')"})
+
+    assert "app fails without any fault" in capsys.readouterr().out
+
+
+def test_schedule_that_breaks_twice_itself_is_not_a_finding(scan, capsys, monkeypatch):
+    def fail(*arguments):
+        raise TypeError("no such thing")
+
+    monkeypatch.setattr(collector, "judge", fail)
+
+    assert scan({"app": bench_source("control_overwrite")}) == 2
+    assert "UNMODELED: TypeError: no such thing" in capsys.readouterr().out
+
+
+def test_scan_names_the_unmodeled_host(scan, tmp_path, capsys):
     scan({"app": CALL_A_WEBSITE})
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines.count("UNMODELED: example.com:80  app") == 1
 
     unmodeled = read_json(tmp_path, "report", "unmodeled.json")
     assert set(map(tuple, unmodeled.values())) == {("example.com:80",)}

@@ -60,7 +60,23 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         return
     from twice.collector import SCAN
 
-    session.config.stash[SCAN].write()
+    session.config.stash[SCAN].finish()
+
+
+def pytest_terminal_summary(
+    terminalreporter: pytest.TerminalReporter, config: pytest.Config
+) -> None:
+    if not config.option.twice or config.option.collectonly:
+        return
+    from twice.collector import SCAN
+
+    if config.option.tbstyle == "no":
+        # `twice scan` hides the text of each schedule. An error in twice.toml or in
+        # a handler that never works has no line below, so it is shown here.
+        for report in terminalreporter.getreports("error"):
+            terminalreporter.write_line(report.longreprtext)
+    for line in config.stash[SCAN].describe():
+        terminalreporter.write_line(line)
 
 
 def _absolute(config: pytest.Config, path: str) -> Path:

@@ -2,12 +2,19 @@
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from twice.classifier import (
+    Finding,
+    FindingGroup,
+    classify,
+    consequence_sentence,
+    group_findings,
+)
 from twice.config import ConfigError, HandlerConfig, load_config
 from twice.contracts import detect_idempotency_tables
 from twice.oracle import Mask, Violation, compute_mask, judge
@@ -36,6 +43,17 @@ class Reference:
     unmodeled: list[str]
 
 
+@dataclass(frozen=True)
+class FailedRun:
+    """A schedule with violations, kept until every schedule has run."""
+
+    schedule: Schedule
+    run: RunResult
+    violations: list[Violation]
+    cfg: HandlerConfig
+    reference: Reference
+
+
 class Scan:
     """The results of one pytest session."""
 
@@ -43,22 +61,22 @@ class Scan:
         self._out_dir = out_dir
         self._schedules: dict[str, Schedule] = {}
         self._outcomes: dict[str, Outcome] = {}
-        self._findings: list[dict] = []
+        self._failed_runs: list[FailedRun] = []
         self._unmodeled: dict[str, list[str]] = {}
+        self._unmodeled_handlers: dict[str, list[str]] = {}
+        self._groups: list[FindingGroup] = []
 
     def add_outcome(self, schedule: Schedule, outcome: Outcome) -> None:
         self._schedules[schedule.id] = schedule
         self._outcomes[schedule.id] = outcome
 
-    def add_findings(self, schedule: Schedule, violations: list[Violation]) -> None:
-        self._findings += [
-            {"schedule_id": schedule.id, "handler": schedule.handler}
-            | asdict(violation)
-            for violation in violations
-        ]
+    def add_failed_run(self, failed_run: FailedRun) -> None:
+        self._failed_runs.append(failed_run)
 
     def add_unmodeled(self, schedule: Schedule, targets: list[str]) -> None:
         self._unmodeled[schedule.id] = targets
+        known = self._unmodeled_handlers.setdefault(schedule.handler, [])
+        known += [target for target in targets if target not in known]
 
     def find_problem_with_folder(self) -> str | None:
         """Protect a folder of the user's own from being emptied by a scan."""
@@ -72,16 +90,73 @@ class Scan:
                 )
         return None
 
-    def write(self) -> None:
+    def finish(self) -> None:
+        """Classify the violations, which takes the results of every schedule."""
+        findings = [
+            finding
+            for failed_run in self._failed_runs
+            for finding in self._classify(failed_run)
+        ]
+        self._groups = group_findings(findings, self._schedules)
+        self._write(findings)
+
+    def _classify(self, failed_run: FailedRun) -> list[Finding]:
+        reference, cfg = failed_run.reference, failed_run.cfg
+        return [
+            classify(
+                violation,
+                failed_run.schedule,
+                failed_run.run,
+                reference.clean,
+                cfg,
+                self._counterpart_ok(failed_run.schedule),
+                markers=set(cfg.markers) | reference.idempotency_tables,
+                number=number,
+            )
+            for number, violation in enumerate(failed_run.violations, start=1)
+        ]
+
+    def _counterpart_ok(self, schedule: Schedule) -> bool | None:
+        """Say whether the same schedule passed in the other environment."""
+        if schedule.kind == "concurrent":
+            return None
+        for other in self._schedules.values():
+            if (
+                other.env != schedule.env
+                and (other.handler, other.kind) == (schedule.handler, schedule.kind)
+                and other.steps == schedule.steps
+            ):
+                return not self._outcomes[other.id].verdicts
+        return None
+
+    def _write(self, findings: list[Finding]) -> None:
         """Replace the last scan. Results of other commands, like confirm/, stay."""
         for name in ("schedules", "outcomes", "regression"):
             shutil.rmtree(self._out_dir / name, ignore_errors=True)
-        (self._out_dir / "groups.json").unlink(missing_ok=True)
-
         self._out_dir.mkdir(parents=True, exist_ok=True)
-        write_json(self._out_dir / "findings.json", self._findings)
-        write_json(self._out_dir / "unmodeled.json", self._unmodeled)
+        documents = {
+            "findings.json": [asdict(finding) for finding in findings],
+            "groups.json": [
+                {"lead": group.lead.id, "members": group.members}
+                for group in self._groups
+            ],
+            "unmodeled.json": self._unmodeled,
+        }
+        for name, document in documents.items():
+            write_json(self._out_dir / name, document)
         write_run_files(self._schedules, self._outcomes, self._out_dir)
+
+    def describe(self) -> Iterator[str]:
+        """Yield a line for each bug and for each handler that was not judged."""
+        for group in self._groups:
+            lead, count = group.lead, len(group.members)
+            yield (
+                f"{lead.sentence}  {lead.tw_id or 'unclassified'}  "
+                f"{lead.file}:{lead.line}  {lead.id}  "
+                f"seen in {count} {'schedule' if count == 1 else 'schedules'}"
+            )
+        for handler, targets in self._unmodeled_handlers.items():
+            yield f"{UNMODELED}: {', '.join(targets)}  {handler}"
 
 
 SCAN = pytest.StashKey[Scan]()
@@ -166,9 +241,19 @@ class TwiceHandler(pytest.Collector):
 
     def run_item(self, schedule: Schedule) -> None:
         """Run and judge one schedule, and raise ScheduleFailure for a finding."""
-        scan = self.config.stash[SCAN]
         if self._reference.unmodeled:
             self._fail_as_unmodeled(schedule, self._reference.unmodeled)
+        try:
+            self._run_and_judge(schedule)
+        except ScheduleFailure:
+            raise
+        except Exception as error:
+            # An error of Twice itself says nothing about the handler.
+            reason = f"{type(error).__name__}: {error}"
+            self.config.stash[SCAN].add_unmodeled(schedule, [reason])
+            raise
+
+    def _run_and_judge(self, schedule: Schedule) -> None:
         run = run_schedule(schedule, self.handler_config, CLOCK_START)
         if run.unmodeled:
             self._record(schedule, run, self._reference, [UNMODELED])
@@ -183,9 +268,19 @@ class TwiceHandler(pytest.Collector):
         )
         verdicts = [violation.verdict for violation in violations]
         self._record(schedule, run, self._reference, verdicts)
-        scan.add_findings(schedule, violations)
-        if violations:
-            raise ScheduleFailure("\n".join(map(_describe, violations)))
+        if not violations:
+            return
+        self.config.stash[SCAN].add_failed_run(
+            FailedRun(schedule, run, violations, self.handler_config, self._reference)
+        )
+        phrases = self.handler_config.phrases
+        raise ScheduleFailure(
+            "\n".join(
+                f"{consequence_sentence(violation, self._reference.clean, phrases)}\n"
+                f"  {_describe(violation)}"
+                for violation in violations
+            )
+        )
 
     def _fail_as_unmodeled(self, schedule: Schedule, targets: list[str]) -> None:
         self.config.stash[SCAN].add_unmodeled(schedule, targets)

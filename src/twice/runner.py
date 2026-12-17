@@ -5,7 +5,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
 
@@ -43,7 +43,11 @@ class InvocationLog:
 
 @dataclass(frozen=True)
 class RunResult:
-    """What a schedule did. A run with `unmodeled` entries must not be judged."""
+    """What a schedule did. A run with `unmodeled` entries must not be judged.
+
+    `initial_snapshot` is the state before the first delivery. Only clean runs have
+    it, because it is the same for every schedule and takes time to read.
+    """
 
     schedule_id: str
     calls: list[CallRecord]
@@ -53,6 +57,7 @@ class RunResult:
     deleted: list[str]
     warnings: list[str]
     unmodeled: list[str]
+    initial_snapshot: Snapshot | None = None
 
 
 def run_clean(
@@ -80,9 +85,11 @@ def run_schedule(
             project_root=cfg.project_root,
         )
         create_resources()
+        initial_snapshot = take_snapshot() if schedule.kind == "clean" else None
         run = _Run(schedule, cfg, clock, region)
         run.execute()
-        return run.result(take_snapshot(), blocked_targets)
+        result = run.result(take_snapshot(), blocked_targets)
+        return replace(result, initial_snapshot=initial_snapshot)
 
 
 class _Run:

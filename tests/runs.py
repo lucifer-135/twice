@@ -19,14 +19,18 @@ def clean(cfg, days_later=0):
 
 
 def run(cfg, kind, env="warm", call=None):
-    """Run the one enumerated schedule with this kind, environment and call."""
+    return run_schedule(find_schedule(cfg, kind, env, call), cfg, CLOCK_START)
+
+
+def find_schedule(cfg, kind, env="warm", call=None):
+    """Return the one enumerated schedule with this kind, environment and call."""
     suffix = f"-k{call}" if call else ""
     [schedule] = [
         schedule
         for schedule in enumerate_schedules(cfg, clean_call_count=call or 0)
         if schedule.id == f"{cfg.name}-{kind}-{env}{suffix}"
     ]
-    return run_schedule(schedule, cfg, CLOCK_START)
+    return schedule
 
 
 def write_scan_project(

@@ -71,7 +71,8 @@ def test_twice_flag_on_runs_blanket_schedules(scan_bench):
     result.stdout.fnmatch_lines(
         [
             "twice.toml::tw01_blanket_dispatch::tw01_blanket_dispatch-duplicate-warm*",
-            'DUPLICATED dynamodb:Stock {"depot_id": "d-1"}: '
+            "40 blankets taken out twice",
+            '  DUPLICATED dynamodb:Stock {"depot_id": "d-1"}: '
             "1 in the clean run, 2 in this run",
         ]
     )
@@ -121,15 +122,21 @@ def test_findings_name_the_schedule_and_the_violation(scan_bench, pytester):
 
     findings = read_json(pytester.path, "twice-report", "findings.json")
     assert {
-        "schedule_id": "tw01_blanket_dispatch-duplicate-warm",
+        "id": "tw01_blanket_dispatch-duplicate-warm-v1",
         "handler": "tw01_blanket_dispatch",
+        "tw_id": "TW01",
+        "secondary": [],
+        "verdict": "DUPLICATED",
         "resource": "dynamodb:Stock",
         "key": '{"depot_id": "d-1"}',
-        "verdict": "DUPLICATED",
-        "dlq": False,
-        "clean_count": 1,
-        "faulted_count": 2,
+        "file": "tw01_blanket_dispatch.py",
+        "line": 14,
+        "sentence": "40 blankets taken out twice",
+        "schedule_id": "tw01_blanket_dispatch-duplicate-warm",
     } in findings
+    [group] = read_json(pytester.path, "twice-report", "groups.json")
+    assert group["lead"] == "tw01_blanket_dispatch-crash_after-warm-k1-v1"
+    assert sorted(group["members"]) == sorted(finding["id"] for finding in findings)
 
 
 def test_outcome_lists_real_deliveries(scan_bench, pytester):
@@ -158,12 +165,16 @@ def test_numbers_leave_out_masked_values(scan, pytester):
 def test_lost_topic_is_zero_in_outcome(scan, pytester):
     result = scan({"app": PUBLISH_ON_FIRST_RECEIVE})
 
-    assert outcome(pytester, "app-clean-a")["numbers"]["drive-events notifications"] == 1
+    clean = outcome(pytester, "app-clean-a")
+    assert clean["numbers"]["drive-events notifications"] == 1
     lost = outcome(pytester, "app-crash_before-warm-k1")
     assert lost["numbers"]["drive-events notifications"] == 0
     assert lost["verdicts"] == ["LOST"]
     result.stdout.fnmatch_lines(
-        ["LOST sns:drive-events: 1 in the clean run, 0 in this run"]
+        [
+            "Never happened: Notification to drive-events sent",
+            "  LOST sns:drive-events: 1 in the clean run, 0 in this run",
+        ]
     )
 
 
