@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Twice report site. A private S3 bucket holds the pages, and CloudFront serves
+  them. scripts/publish_site.ps1 uploads to it.
+
+Resources:
+  # Every file comes from the repository or from a scan, so old versions are not kept.
+  # CloudFormation deletes this bucket only after it has been emptied by hand.
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # Without the condition, any CloudFront distribution in any AWS account
+          # could serve the files of this bucket.
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${SiteBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}"
+
+  SiteAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-bucket"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SiteDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: Twice report site
+        Enabled: true
+        IPV6Enabled: true
+        HttpVersion: http2and3
+        # CloudFront uses this for the root only. A link to a report has to name the
+        # file: /report/index.html.
+        DefaultRootObject: index.html
+        Origins:
+          - Id: site-bucket
+            # A new bucket answers on the global S3 name with a redirect at first.
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteAccessControl.Id
+            # S3 origins need this block. The identity is empty because the access
+            # control above replaces it.
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: site-bucket
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          # The managed policy CachingOptimized.
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          # The managed policy SecurityHeadersPolicy.
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+
+Outputs:
+  SiteUrl:
+    Description: Address of the site
+    Value: !Sub "https://${SiteDistribution.DomainName}"
+  BucketName:
+    Description: Bucket that holds the pages
+    Value: !Ref SiteBucket
+  DistributionId:
+    Description: Distribution whose cache is cleared after an upload
+    Value: !Ref SiteDistribution
