@@ -80,6 +80,7 @@ class Recorder:
         faults: list[Fault],
         gate: Gate | None = None,
         on_deadline: Callable[[str], None] | None = None,
+        on_crash: Callable[[], None] | None = None,
     ) -> None:
         self.calls: list[CallRecord] = []
         self.crash_fired: dict[str, bool] = {}
@@ -89,6 +90,7 @@ class Recorder:
         self._faults = {(fault.invocation, fault.call): fault for fault in faults}
         self._gate = gate
         self._on_deadline = on_deadline
+        self._on_crash = on_crash
         self._past_deadline: set[str] = set()
         self._call_counts: defaultdict[str, int] = defaultdict(int)
         self._lock = threading.Lock()
@@ -181,6 +183,9 @@ class Recorder:
 
     def _crash(self, record: CallRecord) -> None:
         self.crash_fired[record.invocation] = True
+        if self._on_crash:
+            # On Lambda this ends the process, so nothing below it runs.
+            self._on_crash()
         raise TwiceCrash(f"{record.invocation} crashed at call {record.index}")
 
     def _find_caller(self) -> tuple[str, int, bool]:

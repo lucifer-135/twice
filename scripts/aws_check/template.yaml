@@ -1,0 +1,47 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Checks that this machine can deploy with SAM, and that SQS delivers a message
+  again after the function dies. Not part of Twice. Safe to delete.
+
+Resources:
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+
+  TriggerQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 30
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}
+      RetentionInDays: 1
+
+  Function:
+    Type: AWS::Serverless::Function
+    # Lambda would otherwise create the log group itself, and deleting the stack
+    # would leave it behind.
+    DependsOn: LogGroup
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      CodeUri: src/
+      Handler: crash_once.handler
+      Runtime: python3.14
+      Timeout: 10
+      Events:
+        Trigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt TriggerQueue.Arn
+            BatchSize: 1
+
+Outputs:
+  TriggerQueueUrl:
+    Value: !Ref TriggerQueue
+  LogGroupName:
+    Value: !Ref LogGroup
