@@ -12,4 +12,12 @@ Twice installs these packages from PyPI. None of their code is copied into this 
 | time-machine | MIT | Virtual clock |
 | aws-lambda-powertools | MIT-0 | Development and benchmark only |
 
+The report page comes with these fonts, cut down to their Latin characters. Their licence is in `src/twice/report/static/FONTS.txt`, and each report contains a copy.
+
+| Font | Licence | Used for |
+|---|---|---|
+| Anek Latin (Ek Type) | OFL-1.1 | Text and headings |
+| Kalam (Indian Type Foundry) | OFL-1.1 | Handwriting on the slips |
+| Spline Sans Mono (Sorkin Type) | OFL-1.1 | Code |
+
 `uv.lock` lists the exact versions, including the packages these depend on.

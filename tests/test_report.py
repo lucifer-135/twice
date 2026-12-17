@@ -156,7 +156,7 @@ def test_report_files_have_no_account_id(write):
     out = write(numbers={queue: 1})
 
     written = [path for path in out.rglob("*") if path.is_file()]
-    assert all("123456789012" not in path.read_text("utf-8") for path in written)
+    assert all(b"123456789012" not in path.read_bytes() for path in written)
     saved = read_json(out, "outcomes", "bad-crash_after-warm-k1.json")
     assert list(saved["numbers"]) == [queue.replace("123456789012", "<account>")]
 
@@ -457,6 +457,19 @@ def test_error_inside_twice_is_not_clean(scanned, monkeypatch):
 
     assert data["clean"] == {}
     assert data["unmodeled"] == {"app": ["RuntimeError: broken"]}
+
+
+def test_page_brings_its_fonts_and_their_licence(write):
+    out = write()
+
+    style = (out / "style.css").read_text(encoding="utf-8")
+    fonts = re.findall(r'url\("([^"]+)"\)', style)
+    licence = (out / "FONTS.txt").read_text(encoding="utf-8")
+    assert len(fonts) == 3
+    for font in fonts:
+        assert (out / font).read_bytes().startswith(b"wOF2")
+        assert font in licence
+    assert "SIL OPEN FONT LICENSE" in licence
 
 
 def test_page_compares_the_benchmark_with_simpler_tests(write):
