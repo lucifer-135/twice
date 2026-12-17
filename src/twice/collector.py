@@ -2,7 +2,7 @@
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -14,12 +14,13 @@ from twice.classifier import (
     classify,
     consequence_sentence,
     group_findings,
+    message_id_risks,
 )
 from twice.config import ConfigError, HandlerConfig, load_config
 from twice.contracts import detect_idempotency_tables
 from twice.oracle import Mask, Violation, compute_mask, judge
 from twice.outcomes import Outcome, outcome_of, write_json, write_run_files
-from twice.runner import RunResult, run_schedule
+from twice.runner import RunResult, run_clean, run_schedule
 from twice.schedules import Schedule, clean_schedule, enumerate_schedules
 
 CLOCK_START = datetime.fromisoformat("2026-12-17T08:00:00+05:30")
@@ -62,6 +63,7 @@ class Scan:
         self._schedules: dict[str, Schedule] = {}
         self._outcomes: dict[str, Outcome] = {}
         self._failed_runs: list[FailedRun] = []
+        self._risks: list[Finding] = []
         self._unmodeled: dict[str, list[str]] = {}
         self._unmodeled_handlers: dict[str, list[str]] = {}
         self._groups: list[FindingGroup] = []
@@ -72,6 +74,9 @@ class Scan:
 
     def add_failed_run(self, failed_run: FailedRun) -> None:
         self._failed_runs.append(failed_run)
+
+    def add_risks(self, risks: list[Finding]) -> None:
+        self._risks += risks
 
     def add_unmodeled(self, schedule: Schedule, targets: list[str]) -> None:
         self._unmodeled[schedule.id] = targets
@@ -96,7 +101,7 @@ class Scan:
             finding
             for failed_run in self._failed_runs
             for finding in self._classify(failed_run)
-        ]
+        ] + self._risks
         self._groups = group_findings(findings, self._schedules)
         self._write(findings)
 
@@ -193,13 +198,19 @@ class TwiceHandler(pytest.Collector):
 
     def collect(self) -> Iterator["TwiceItem"]:
         self._reference = self._run_clean()
-        first_batch_calls = [
-            call for call in self._reference.clean.calls if call.invocation == "i1"
-        ]
         for schedule in enumerate_schedules(
-            self.handler_config, clean_call_count=len(first_batch_calls)
+            self.handler_config,
+            clean_call_count=_count_first_calls(self._reference.clean),
+            single_call_count=self._count_calls_of_one_message(),
         ):
             yield TwiceItem.from_parent(self, name=schedule.id, schedule=schedule)
+
+    def _count_calls_of_one_message(self) -> int | None:
+        cfg = self.handler_config
+        if cfg.batch_size == 1:
+            return None
+        alone = replace(cfg, bodies=cfg.bodies[:1], batch_size=1)
+        return _count_first_calls(run_clean(alone, CLOCK_START, f"{cfg.name}-alone"))
 
     def _run_clean(self) -> Reference:
         cfg = self.handler_config
@@ -221,6 +232,9 @@ class TwiceHandler(pytest.Collector):
         for schedule, run in zip(schedules, (first, second), strict=True):
             verdicts = [UNMODELED] if unmodeled else []
             self._record(schedule, run, reference, verdicts)
+        if not unmodeled:
+            message_ids = [message.message_id for message in schedules[0].messages]
+            self.config.stash[SCAN].add_risks(message_id_risks(first, cfg, message_ids))
         return reference
 
     def _check_that_it_works(self, clean: RunResult) -> None:
@@ -321,6 +335,10 @@ class TwiceItem(pytest.Item):
 
     def reportinfo(self) -> tuple[Path, int | None, str]:
         return self.path, None, self.name
+
+
+def _count_first_calls(run: RunResult) -> int:
+    return sum(call.invocation == "i1" for call in run.calls)
 
 
 def _describe(violation: Violation) -> str:

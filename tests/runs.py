@@ -10,6 +10,8 @@ from twice.schedules import enumerate_schedules
 
 BENCH = Path(__file__).parent.parent / "bench"
 REQUEST = '{"request_id": "r-1001", "depot_id": "d-1", "quantity": 40}'
+# From the other depot, so that each message changes an item of its own.
+SECOND_REQUEST = '{"request_id": "r-1002", "depot_id": "d-2", "quantity": 40}'
 CLOCK_START = datetime.fromisoformat("2026-12-17T08:00:00+05:30")
 
 
@@ -34,9 +36,16 @@ def find_schedule(cfg, kind, env="warm", call=None):
 
 
 def write_scan_project(
-    folder, sources, phrase="{delta} blankets taken out", messages=(REQUEST,)
+    folder,
+    sources,
+    phrase="{delta} blankets taken out",
+    messages=(REQUEST,),
+    settings="",
 ):
-    """Write a twice.toml with one handler for each source, on the bench depot."""
+    """Write a twice.toml with one handler for each source, on the bench depot.
+
+    `settings` holds more lines for every handler, as they stand in twice.toml.
+    """
     shutil.copy(BENCH / "setup_depot.py", folder)
     (folder / "messages.json").write_text(json.dumps(messages), encoding="utf-8")
     tables = []
@@ -47,7 +56,8 @@ def write_scan_project(
 entry = "{name}.py:handler"
 setup = "setup_depot.py:create_resources"
 messages = "messages.json"
-phrases = {{ "dynamodb:Stock" = "{phrase}" }}
+phrases."dynamodb:Stock" = "{phrase}"
+{settings}
 """)
     config_path = folder / "twice.toml"
     config_path.write_text("".join(tables), encoding="utf-8")

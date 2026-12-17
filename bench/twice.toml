@@ -15,3 +15,13 @@ messages = "messages/requests.json"
 [handler.tw01_blanket_dispatch_fixed.phrases]
 "dynamodb:Stock" = "{delta} blankets taken out"
 "sns:drive-events" = "Van notice sent"
+
+[handler.tw02_marker_before_dispatch]
+entry = "handlers/tw02_marker_before_dispatch.py:handler"
+setup = "setup_depot.py:create_resources"
+messages = "messages/requests.json"
+markers = ["dynamodb:Requests"]
+
+[handler.tw02_marker_before_dispatch.phrases]
+"dynamodb:Stock" = "{delta} blankets taken out"
+"sns:drive-events" = "Van notice sent"

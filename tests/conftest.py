@@ -83,15 +83,15 @@ def project(tmp_path, restore_process):
 
 @pytest.fixture
 def bench_config(restore_process):
-    def build(name):
+    def build(name, **settings):
         return HandlerConfig(
             name=name,
             entry_file=BENCH / "handlers" / f"{name}.py",
             entry_function="handler",
             setup_file=BENCH / "setup_depot.py",
             setup_function="create_resources",
-            bodies=[REQUEST],
             root=BENCH,
+            **({"bodies": [REQUEST]} | settings),
         )
 
     return build

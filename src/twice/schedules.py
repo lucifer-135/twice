@@ -7,6 +7,7 @@ from twice.config import HandlerConfig
 from twice.faults import FaultKind
 
 ENVIRONMENTS = ("warm", "cold")
+PARTIAL_BATCH = "partial_batch"
 CALL_FAULTS = (
     FaultKind.CRASH_BEFORE,
     FaultKind.CRASH_AFTER,
@@ -97,12 +98,18 @@ def clean_schedule(cfg: HandlerConfig, schedule_id: str) -> Schedule:
     )
 
 
-def enumerate_schedules(cfg: HandlerConfig, clean_call_count: int) -> list[Schedule]:
+def enumerate_schedules(
+    cfg: HandlerConfig, clean_call_count: int, single_call_count: int | None = None
+) -> list[Schedule]:
     """List every schedule with one duplicate or one fault, warm and cold.
 
     `clean_call_count` is the number of AWS calls that the handler makes for the
-    first batch when nothing goes wrong.
+    first batch when nothing goes wrong. `single_call_count` is that number for the
+    first message alone, and may be left out when a batch holds one message.
     """
+    if single_call_count is None:
+        single_call_count = clean_call_count
+    second_message_calls = clean_call_count > single_call_count
     schedules = []
     for env in ENVIRONMENTS:
         schedules.append(_duplicate(cfg, env))
@@ -110,7 +117,20 @@ def enumerate_schedules(cfg: HandlerConfig, clean_call_count: int) -> list[Sched
             for kind in CALL_FAULTS:
                 schedules.append(_single_fault(cfg, env, kind, call))
         schedules.append(_single_fault(cfg, env, FaultKind.CRASH_AT_END))
+        if _has_partial_batches(cfg) and second_message_calls:
+            schedules.append(_partial_batch(cfg, env, call=single_call_count + 1))
     return schedules
+
+
+def unexplored_kinds(cfg: HandlerConfig) -> list[str]:
+    """Name the kinds of schedule that the settings of a handler rule out."""
+    if _has_partial_batches(cfg):
+        return []
+    return ["partial batch (needs batch_size > 1 and 2 sample messages)"]
+
+
+def _has_partial_batches(cfg: HandlerConfig) -> bool:
+    return cfg.batch_size > 1 and len(cfg.bodies) > 1
 
 
 def _duplicate(cfg: HandlerConfig, env: str) -> Schedule:
@@ -145,6 +165,22 @@ def _single_fault(
         steps=[
             Step("deliver", "i1", _first_batch(cfg, messages)),
             Step("fault", "i1", kind=kind, call=call),
+        ],
+    )
+
+
+def _partial_batch(cfg: HandlerConfig, env: str, call: int) -> Schedule:
+    """Deliver two messages together and fail at the first call of the second one."""
+    messages = _messages(cfg)
+    return Schedule(
+        id=f"{cfg.name}-{PARTIAL_BATCH}-{env}",
+        handler=cfg.name,
+        kind=PARTIAL_BATCH,
+        env=env,
+        messages=messages,
+        steps=[
+            Step("deliver", "i1", [message.ref for message in messages[:2]]),
+            Step("fault", "i1", kind=FaultKind.ERROR, call=call),
         ],
     )
 

@@ -1,5 +1,6 @@
 """Names the hazard behind each violation, and says what it means for the user."""
 
+import hashlib
 import json
 import re
 from collections.abc import Callable, Set
@@ -12,13 +13,17 @@ from twice.effects import (
     item_key,
     outbound_effects,
     plain_params,
+    resource_of,
     state_writes,
 )
 from twice.faults import FaultKind
 from twice.oracle import DUPLICATED, LOST, Violation
 from twice.recorder import CallRecord
 from twice.runner import RunResult
-from twice.schedules import Schedule
+from twice.schedules import PARTIAL_BATCH, Schedule
+from twice.sqs_model import parse_batch_response
+
+RISK = "RISK"
 
 # The more specific mechanism comes first.
 PRECEDENCE = [
@@ -39,6 +44,7 @@ PRECEDENCE = [
 class Finding:
     """One violation of one schedule, with its hazard ID and its line of code.
 
+    A RISK has no violation: the clean run shows a hazard that no schedule can reach.
     `id` stays the same from scan to scan, so that a proof on AWS keeps matching.
     """
 
@@ -73,6 +79,7 @@ class Evidence:
     clean: RunResult
     counterpart_ok: bool | None
     markers: Set[str]
+    cfg: HandlerConfig
 
 
 def classify(
@@ -92,7 +99,9 @@ def classify(
     which the handler notes that a message is done. `number` counts the violations
     of one schedule.
     """
-    evidence = Evidence(violation, schedule, faulted, clean, counterpart_ok, markers)
+    evidence = Evidence(
+        violation, schedule, faulted, clean, counterpart_ok, markers, cfg
+    )
     matching = [
         tw_id for tw_id in PRECEDENCE if tw_id in RULES and RULES[tw_id](evidence)
     ]
@@ -124,11 +133,11 @@ def _is_marked_before_effect(evidence: Evidence) -> bool:
     if evidence.schedule.env == "warm" and evidence.counterpart_ok:
         # Only a module that outlived the failed invocation can hold this mark.
         return True
-    failed = {
-        step.invocation for step in evidence.schedule.steps if step.op == "fault"
-    }
+    failed = _failed_invocations(evidence.schedule)
     return any(
         _is_marker_write(call, evidence)
+        # One transaction for both leaves no gap between the mark and the effect.
+        and evidence.violation.resource not in dict(state_writes(call))
         for call in evidence.faulted.calls
         if call.invocation in failed
     )
@@ -206,16 +215,120 @@ def _is_record_expired(evidence: Evidence) -> bool:
     )
 
 
-# TW05, TW07a and TW07b need schedules and checks that do not exist yet.
+def _is_batch_replayed(evidence: Evidence) -> bool:
+    """TW07a: a message that was done came back, because its neighbour failed."""
+    if evidence.violation.verdict != DUPLICATED:
+        return False
+    if evidence.schedule.kind != PARTIAL_BATCH:
+        return False
+    done_before_the_fault = evidence.schedule.steps[0].batch[0]
+    return any(
+        done_before_the_fault in retry.receive_counts
+        for retry in evidence.faulted.invocations[1:]
+    )
+
+
+def _is_failure_unreported(evidence: Evidence) -> bool:
+    """TW07b: the response named no failure, so the failed message was deleted."""
+    if evidence.violation.verdict != LOST:
+        return False
+    if not evidence.cfg.report_batch_item_failures:
+        return False
+    failed = _failed_invocations(evidence.schedule)
+    return any(
+        invocation.id in failed
+        and invocation.outcome == "returned"
+        and parse_batch_response(invocation.response, batch_ids=[]).kind
+        == "all_success"
+        for invocation in evidence.faulted.invocations
+    )
+
+
+# TW05 is missing here, because message_id_risks finds it without a violation.
 RULES: dict[str, Callable[[Evidence], bool]] = {
     "TW01": _is_repeated_effect,
     "TW02": _is_marked_before_effect,
     "TW03": _is_read_then_write_race,
     "TW04": _is_warm_state,
     "TW06": _is_sent_before_marker,
+    "TW07a": _is_batch_replayed,
+    "TW07b": _is_failure_unreported,
     "TW08": _is_locked_by_powertools,
     "TW09": _is_record_expired,
 }
+
+
+def message_id_risks(
+    clean: RunResult, cfg: HandlerConfig, message_ids: list[str]
+) -> list[Finding]:
+    """Turn each use of the messageId as a key into a TW05 finding."""
+    return [
+        Finding(
+            id=f"{clean.schedule_id}-v{number}",
+            handler=cfg.name,
+            tw_id="TW05",
+            secondary=[],
+            verdict=RISK,
+            resource=resource,
+            key=None,
+            file=_relative_file(call, cfg.project_root),
+            line=call.line,
+            sentence="Deduplicates on the SQS messageId; "
+            "a producer retry with a new messageId runs again",
+            schedule_id=clean.schedule_id,
+        )
+        for number, (resource, call) in enumerate(
+            message_id_keys(clean, message_ids), start=1
+        )
+    ]
+
+
+def message_id_keys(
+    run: RunResult, message_ids: list[str]
+) -> list[tuple[str, CallRecord]]:
+    """Find the tables, and the writes to them, that know a message by its messageId.
+
+    An item under that key is not enough, because it can be a plain log entry. The
+    handler must also look whether the item exists, by a condition or by reading it
+    first. Each line of code is listed once.
+    """
+    read_items: list[tuple[str, dict]] = []
+    found: dict[tuple[str, str, int], CallRecord] = {}
+    for call in run.calls:
+        if call.operation == "GetItem":
+            read_items.append((resource_of(call), plain_params(call)["Key"]))
+        for resource, written in state_writes(call):
+            key = _key_of(written, resource, run)
+            if not any(_holds_message_id(value, message_ids) for value in key.values()):
+                continue
+            if (resource, key) in read_items or any(
+                has_not_exists_condition(call, name) for name in key
+            ):
+                found.setdefault((resource, call.file, call.line), call)
+    return [(resource, call) for (resource, _, _), call in found.items()]
+
+
+def _key_of(written: dict | str, resource: str, run: RunResult) -> dict:
+    """Return the key attributes of a written DynamoDB item."""
+    table = run.snapshot.tables.get(resource.removeprefix("dynamodb:"))
+    if not table or isinstance(written, str):
+        return {}
+    return {name: written[name] for name in json.loads(next(iter(table)))}
+
+
+def _holds_message_id(value: object, message_ids: list[str]) -> bool:
+    if value in message_ids:
+        return True
+    # Powertools stores "<function name>#<MD5 of the key as JSON>".
+    _, _, stored_hash = str(value).rpartition("#")
+    return stored_hash in {
+        hashlib.md5(json.dumps(message_id).encode(), usedforsecurity=False).hexdigest()
+        for message_id in message_ids
+    }
+
+
+def _failed_invocations(schedule: Schedule) -> set[str]:
+    return {step.invocation for step in schedule.steps if step.op == "fault"}
 
 
 def _is_marker_write(call: CallRecord, evidence: Evidence) -> bool:
@@ -307,10 +420,15 @@ def _find_line(evidence: Evidence, project_root: Path) -> tuple[str, int]:
         call = (in_clean or in_faulted)[-1]
     else:
         call = (in_faulted or in_clean)[-1]
+    return _relative_file(call, project_root), call.line
+
+
+def _relative_file(call: CallRecord, project_root: Path) -> str:
+    """Leave out the developer's own folders, which do not belong in a report."""
     file = Path(call.file)
     if file.is_absolute() and file.is_relative_to(project_root):
         file = file.relative_to(project_root)
-    return file.as_posix(), call.line
+    return file.as_posix()
 
 
 def consequence_sentence(
