@@ -75,6 +75,27 @@ def _step_from_json(step: dict) -> Step:
     return Step(**{**step, "kind": kind})
 
 
+def clean_schedule(cfg: HandlerConfig, schedule_id: str) -> Schedule:
+    """Deliver every sample message once, in batches, with nothing going wrong."""
+    messages = _messages(len(cfg.bodies))
+    refs = [message.ref for message in messages]
+    batches = [
+        refs[start : start + cfg.batch_size]
+        for start in range(0, len(refs), cfg.batch_size)
+    ]
+    return Schedule(
+        id=schedule_id,
+        handler=cfg.name,
+        kind="clean",
+        env="warm",
+        messages=messages,
+        steps=[
+            Step("deliver", f"i{number}", batch)
+            for number, batch in enumerate(batches, start=1)
+        ],
+    )
+
+
 def enumerate_schedules(cfg: HandlerConfig, clean_call_count: int) -> list[Schedule]:
     """List every schedule with one duplicate or one fault, warm and cold.
 
@@ -128,7 +149,11 @@ def _single_fault(
 
 
 def _first_batch(cfg: HandlerConfig) -> list[MessageSpec]:
+    return _messages(cfg.batch_size)
+
+
+def _messages(count: int) -> list[MessageSpec]:
     return [
         MessageSpec(ref=f"m{number}", body_index=number - 1, message_id=f"m{number}-a")
-        for number in range(1, cfg.batch_size + 1)
+        for number in range(1, count + 1)
     ]

@@ -38,6 +38,12 @@ class HandlerConfig:
     phrases: dict[str, str] = field(default_factory=dict)
     markers: list[str] = field(default_factory=list)
     python_env: str | None = None
+    root: Path | None = None
+
+    @property
+    def project_root(self) -> Path:
+        """The folder whose files count as the project's own code."""
+        return self.root or self.entry_file.parent
 
     def __post_init__(self) -> None:
         # Lambda rejects an SQS trigger whose queue would redeliver a message
@@ -91,6 +97,7 @@ def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
         setup_file=root / setup_file,
         setup_function=setup_function,
         bodies=_load_bodies(root / table["messages"]),
+        root=root,
         **settings,
     )
 

@@ -32,7 +32,7 @@ def test_load_config_reads_handler_and_defaults(write_config, tmp_path):
     config = load_config(write_config())
 
     orders = config.handlers["orders"]
-    assert config.root == tmp_path
+    assert config.root == orders.project_root == tmp_path
     assert orders.name == "orders"
     assert orders.entry_file == tmp_path / "src" / "app.py"
     assert orders.entry_function == "handler"
