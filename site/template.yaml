@@ -3,6 +3,17 @@ Description: >-
   Twice report site. A private S3 bucket holds the pages, and CloudFront serves
   them. scripts/publish_site.ps1 uploads to it.
 
+Parameters:
+  ApiDomainName:
+    Type: String
+    Default: ""
+    Description: >-
+      Output ApiDomainName of the stack twice-app. Leave it empty for a site without
+      the blanket app.
+
+Conditions:
+  HasApi: !Not [!Equals [!Ref ApiDomainName, ""]]
+
 Resources:
   # Every file comes from the repository or from a scan, so old versions are not kept.
   # CloudFormation deletes this bucket only after it has been emptied by hand.
@@ -62,6 +73,30 @@ Resources:
             # control above replaces it.
             S3OriginConfig:
               OriginAccessIdentity: ""
+          - !If
+            - HasApi
+            - Id: blanket-api
+              DomainName: !Ref ApiDomainName
+              CustomOriginConfig:
+                OriginProtocolPolicy: https-only
+                OriginSSLProtocols: [TLSv1.2]
+            - !Ref AWS::NoValue
+        # The page and its API share one address, so the browser needs no CORS.
+        CacheBehaviors: !If
+          - HasApi
+          - - PathPattern: /api/*
+              TargetOriginId: blanket-api
+              ViewerProtocolPolicy: https-only
+              # CloudFront offers no smaller set that contains POST.
+              AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+              # The managed policy CachingDisabled.
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              # The managed policy AllViewerExceptHostHeader. API Gateway refuses
+              # requests that carry the host name of the site.
+              OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+              # The managed policy SecurityHeadersPolicy.
+              ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+          - !Ref AWS::NoValue
         DefaultCacheBehavior:
           TargetOriginId: site-bucket
           ViewerProtocolPolicy: redirect-to-https

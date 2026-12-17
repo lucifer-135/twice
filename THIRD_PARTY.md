@@ -12,7 +12,7 @@ Twice installs these packages from PyPI. None of their code is copied into this 
 | time-machine | MIT | Virtual clock |
 | aws-lambda-powertools | MIT-0 | Development and benchmark only |
 
-The report page comes with these fonts, cut down to their Latin characters. Their licence is in `src/twice/report/static/FONTS.txt`, and each report contains a copy.
+The report page comes with these fonts, cut down to their Latin characters. Their licence is in `src/twice/report/static/FONTS.txt`, and each report contains a copy. The page of the blanket app in `app/web/` uses the first two, with the licence in `app/web/FONTS.txt`.
 
 | Font | Licence | Used for |
 |---|---|---|

@@ -1,47 +1,13 @@
-import json
-import os
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).parent.parent
 PUBLISH = ROOT / "scripts" / "publish_site.ps1"
 
-FAKE_AWS = """
-import json, os, sys
-from pathlib import Path
-
-folder = Path(__file__).parent
-with (folder / "calls.jsonl").open("a") as calls:
-    calls.write(json.dumps(sys.argv[1:]) + "\\n")
-if sys.argv[1] == os.environ["FAKE_AWS_FAILS_AT"]:
-    sys.exit("denied")
-if sys.argv[1] == "cloudformation":
-    print((folder / "outputs.json").read_text())
-"""
-
-
-class TemplateLoader(yaml.SafeLoader):
-    """Read `!Sub text` as {"Sub": "text"}, because yaml does not know the tags."""
-
-
-def read_tag(loader, name, node):
-    if isinstance(node, yaml.ScalarNode):
-        return {name: loader.construct_scalar(node)}
-    return {name: loader.construct_sequence(node, deep=True)}
-
-
-TemplateLoader.add_multi_constructor("!", read_tag)
-
-
 @pytest.fixture(scope="module")
-def template():
-    text = (ROOT / "site" / "template.yaml").read_text(encoding="utf-8")
-    return yaml.load(text, TemplateLoader)
+def template(load_template):
+    return load_template(ROOT / "site" / "template.yaml")
 
 
 def resource(template, resource_type):
@@ -82,41 +48,38 @@ def test_distribution_signs_its_requests_to_the_bucket(template):
     )
     _, distribution = resource(template, "AWS::CloudFront::Distribution")
 
-    [origin] = distribution["DistributionConfig"]["Origins"]
+    origin, _ = distribution["DistributionConfig"]["Origins"]
     assert origin["OriginAccessControlId"] == {"GetAtt": f"{access_control}.Id"}
     assert settings["OriginAccessControlConfig"]["SigningBehavior"] == "always"
 
 
+def test_api_is_left_out_until_it_has_a_name(template):
+    """The site is there before the app, and stays when the app is deleted."""
+    _, distribution = resource(template, "AWS::CloudFront::Distribution")
+    settings = distribution["DistributionConfig"]
+
+    assert template["Parameters"]["ApiDomainName"]["Default"] == ""
+    _, api_origin = settings["Origins"]
+    [api_behaviour] = settings["CacheBehaviors"]["If"][1]
+    for condition, _, otherwise in (api_origin["If"], settings["CacheBehaviors"]["If"]):
+        assert condition == "HasApi"
+        assert otherwise == {"Ref": "AWS::NoValue"}
+    assert api_behaviour["TargetOriginId"] == api_origin["If"][1]["Id"]
+
+
+def test_api_answers_are_not_kept_by_cloudfront(template):
+    _, distribution = resource(template, "AWS::CloudFront::Distribution")
+    [behaviour] = distribution["DistributionConfig"]["CacheBehaviors"]["If"][1]
+
+    caching_disabled = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+    assert behaviour["PathPattern"] == "/api/*"
+    assert behaviour["CachePolicyId"] == caching_disabled
+    assert "POST" in behaviour["AllowedMethods"]
+
+
 @pytest.fixture
-def publish(template, tmp_path, monkeypatch):
-    """Run the script with a stand-in for `aws` and return its calls."""
-    if shutil.which("powershell") is None:
-        pytest.skip("publish_site.ps1 needs Windows PowerShell")
-    fake = tmp_path / "fake-aws"
-    fake.mkdir()
-    (fake / "fake_aws.py").write_text(FAKE_AWS)
-    (fake / "aws.cmd").write_text(f'@"{sys.executable}" "{fake / "fake_aws.py"}" %*\n')
-    # The names come from the template, so a renamed output fails these tests.
-    outputs = [
-        {"OutputKey": name, "OutputValue": f"the-{name}"}
-        for name in template["Outputs"]
-    ]
-    (fake / "outputs.json").write_text(json.dumps(outputs))
-    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
-
-    def run(*arguments, fails_at="nothing"):
-        monkeypatch.setenv("FAKE_AWS_FAILS_AT", fails_at)
-        command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"]
-        result = subprocess.run(
-            [*command, "-File", str(PUBLISH), *map(str, arguments)],
-            capture_output=True,
-            text=True,
-        )
-        log = fake / "calls.jsonl"
-        lines = log.read_text().splitlines() if log.exists() else []
-        return result, [json.loads(line) for line in lines]
-
-    return run
+def publish(template, run_with_fake_aws):
+    return run_with_fake_aws(PUBLISH, template["Outputs"])
 
 
 @pytest.fixture

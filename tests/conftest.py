@@ -1,7 +1,11 @@
+import json
 import os
+import shutil
+import subprocess
 import sys
 
 import pytest
+import yaml
 from moto import mock_aws
 from runs import BENCH, REQUEST
 
@@ -18,6 +22,19 @@ def create_resources():
         AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
         BillingMode="PAY_PER_REQUEST",
     )
+"""
+
+FAKE_AWS = """
+import json, os, sys
+from pathlib import Path
+
+folder = Path(__file__).parent
+with (folder / "calls.jsonl").open("a") as calls:
+    calls.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1] == os.environ["FAKE_AWS_FAILS_AT"]:
+    sys.exit("denied")
+if sys.argv[1] == "cloudformation":
+    print((folder / "outputs.json").read_text())
 """
 
 
@@ -100,3 +117,59 @@ def bench_config(restore_process):
 @pytest.fixture
 def blanket_dispatch(bench_config):
     return bench_config("tw01_blanket_dispatch")
+
+
+class TemplateLoader(yaml.SafeLoader):
+    """Read `!Sub text` as {"Sub": "text"}, because yaml does not know the tags."""
+
+
+def read_tag(loader, name, node):
+    if isinstance(node, yaml.ScalarNode):
+        return {name: loader.construct_scalar(node)}
+    return {name: loader.construct_sequence(node, deep=True)}
+
+
+TemplateLoader.add_multi_constructor("!", read_tag)
+
+
+@pytest.fixture(scope="session")
+def load_template():
+    def load(path):
+        return yaml.load(path.read_text(encoding="utf-8"), TemplateLoader)
+
+    return load
+
+
+@pytest.fixture
+def run_with_fake_aws(tmp_path, monkeypatch):
+    """Run a PowerShell script with a stand-in for `aws` and return its calls."""
+    if shutil.which("powershell") is None:
+        pytest.skip("the scripts need Windows PowerShell")
+    fake = tmp_path / "fake-aws"
+    fake.mkdir()
+    (fake / "fake_aws.py").write_text(FAKE_AWS)
+    (fake / "aws.cmd").write_text(f'@"{sys.executable}" "{fake / "fake_aws.py"}" %*\n')
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+
+    def prepare(script, output_names):
+        # The names come from the template, so a renamed output fails these tests.
+        outputs = [
+            {"OutputKey": name, "OutputValue": f"the-{name}"} for name in output_names
+        ]
+        (fake / "outputs.json").write_text(json.dumps(outputs))
+
+        def run(*arguments, fails_at="nothing"):
+            monkeypatch.setenv("FAKE_AWS_FAILS_AT", fails_at)
+            command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass"]
+            result = subprocess.run(
+                [*command, "-File", str(script), *map(str, arguments)],
+                capture_output=True,
+                text=True,
+            )
+            log = fake / "calls.jsonl"
+            lines = log.read_text().splitlines() if log.exists() else []
+            return result, [json.loads(line) for line in lines]
+
+        return run
+
+    return prepare

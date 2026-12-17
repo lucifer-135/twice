@@ -1,0 +1,196 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Blanket app, the example application of Twice. An HTTP API puts each claim on a
+  queue, and one function takes the blankets out of the depot. The page itself is
+  in the stack twice-site.
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+
+Resources:
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # The address is public, so this is what keeps the bill and the ten concurrent
+      # runs of a new AWS account safe.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 20
+        ThrottlingBurstLimit: 40
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: api/
+      Handler: handler.handler
+      LoggingConfig:
+        LogGroup: !Ref ApiLog
+      Environment:
+        Variables:
+          STOCK_TABLE: !Ref StockTable
+          REQUESTS_TABLE: !Ref RequestsTable
+          QUEUE_URL: !Ref ClaimQueue
+      # It may open a drive, but it may not change the count of one.
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:Query]
+              Resource: !GetAtt StockTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !GetAtt RequestsTable.Arn
+            - Effect: Allow
+              Action: [sqs:SendMessage]
+              Resource: !GetAtt ClaimQueue.Arn
+      Events:
+        CreateDrive:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Method: POST
+            Path: /api/drives
+        GetDrive:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Method: GET
+            Path: /api/drives/{drive_id}
+        ClaimBlankets:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Method: POST
+            Path: /api/drives/{drive_id}/claims
+        CancelClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Method: POST
+            Path: /api/drives/{drive_id}/claims/{request_id}/cancel
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: worker/
+      Handler: claims.handler
+      LoggingConfig:
+        LogGroup: !Ref WorkerLog
+      Environment:
+        Variables:
+          STOCK_TABLE: !Ref StockTable
+          REQUESTS_TABLE: !Ref RequestsTable
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt StockTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt RequestsTable.Arn
+      Events:
+        Claims:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ClaimQueue.Arn
+            BatchSize: 1
+            # Two is the smallest number that AWS allows, and leaves the rest of the
+            # account's concurrent runs to the API.
+            ScalingConfig:
+              MaximumConcurrency: 2
+
+  ClaimQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # Six times the timeout of the function, as AWS recommends. A shorter time
+      # would deliver a message again while the handler still works on it.
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt LostClaimsQueue.Arn
+        maxReceiveCount: 5
+
+  LostClaimsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # 14 days, the longest time that SQS offers.
+      MessageRetentionPeriod: 1209600
+
+  LostClaimsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        A claim or a cancel failed five times. app/README.md says how to send it again.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt LostClaimsQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  # A drive lasts 24 hours, so deleting the stack may delete the tables as well.
+  StockTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      KeySchema:
+        - AttributeName: drive_id
+          KeyType: HASH
+        - AttributeName: depot_id
+          KeyType: RANGE
+      AttributeDefinitions:
+        - AttributeName: drive_id
+          AttributeType: S
+        - AttributeName: depot_id
+          AttributeType: S
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      KeySchema:
+        - AttributeName: drive_id
+          KeyType: HASH
+        - AttributeName: request_id
+          KeyType: RANGE
+      AttributeDefinitions:
+        - AttributeName: drive_id
+          AttributeType: S
+        - AttributeName: request_id
+          AttributeType: S
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  ApiLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
+  WorkerLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 7
+
+Outputs:
+  ApiId:
+    Description: API that scripts/app_off.ps1 switches off and on
+    Value: !Ref Api
+  ApiDomainName:
+    Description: Value for the parameter ApiDomainName of the stack twice-site
+    Value: !Sub "${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+  LostClaimsQueueArn:
+    Description: Queue that holds the claims that failed five times
+    Value: !GetAtt LostClaimsQueue.Arn
