@@ -164,3 +164,17 @@ def test_missing_function_is_a_config_error(write):
 
     with pytest.raises(ConfigError, match=r"app\.py has no function 'main'"):
         load_handler(entry, "main", fresh=True)
+
+
+def test_module_keeps_its_name_in_a_new_environment(tmp_path, restore_process):
+    """Powertools puts the name of the module into the key of each request."""
+    (tmp_path / "app.py").write_text(
+        "def handler(event, context): return __name__", encoding="utf-8"
+    )
+
+    names = [
+        load_handler(tmp_path / "app.py", "handler", fresh=True, instance=name)({}, None)
+        for name in ("i1", "i2")
+    ]
+
+    assert names[0] == names[1]

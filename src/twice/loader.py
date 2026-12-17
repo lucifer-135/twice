@@ -1,7 +1,6 @@
 """Imports handlers the way Lambda does: once per execution environment."""
 
 import importlib.util
-import itertools
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -12,7 +11,6 @@ from twice.recorder import is_project_file
 
 _entry_modules: dict[tuple[Path, str], ModuleType] = {}
 _modules_added_by_loads: set[str] = set()
-_load_numbers = itertools.count(1)
 
 
 def load_handler(
@@ -55,7 +53,9 @@ def _import_entry(entry_file: Path, project_root: Path) -> ModuleType:
         sys.path.remove(folder)
     sys.path.insert(0, folder)
 
-    name = f"_twice_{entry_file.stem}_{next(_load_numbers)}"
+    # The same name each time, as on Lambda: Powertools makes it a part of the key
+    # under which it knows a request.
+    name = f"_twice_{entry_file.stem}"
     spec = importlib.util.spec_from_file_location(name, entry_file)
     module = importlib.util.module_from_spec(spec)
     modules_before = set(sys.modules)
