@@ -18,6 +18,7 @@ from twice.schedules import BASELINES, Schedule, from_json
 
 STATIC_FILES = Path(__file__).parent / "static"
 SHOWN_MESSAGE_FIELDS = 3
+SHOWN_ORDERS = 24
 
 
 def write_report(
@@ -137,6 +138,10 @@ def timeline(schedule: Schedule, schedules: dict[str, Schedule]) -> list[str]:
     if schedule.kind == FaultKind.CRASH_BEFORE:
         end = family.format(FaultKind.CRASH_AFTER, len(siblings))
         return siblings + [end] * (end in schedules)
+    if schedule.interleaving:
+        # The first orders are the simplest ones.
+        shown = siblings[:SHOWN_ORDERS]
+        return shown if schedule.id in shown else [*shown, schedule.id]
     return siblings
 
 

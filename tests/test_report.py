@@ -315,6 +315,16 @@ def test_timeline_siblings_of_a_race_and_of_a_duplicate():
     assert timeline_siblings(finding(duplicate), schedules) == [duplicate.id]
 
 
+def test_timeline_of_a_race_stays_short():
+    """A page with hundreds of buttons would help nobody."""
+    races = [concurrent("app", number) for number in range(1, 101)]
+    schedules = by_id(*races)
+    first = [race.id for race in races[:24]]
+
+    assert timeline(races[0], schedules) == first
+    assert timeline(races[49], schedules) == [*first, races[49].id]
+
+
 def test_risk_of_the_clean_run_has_no_other_moment():
     runs = [Schedule(f"a-clean-{n}", "a", "clean", "warm", [], []) for n in "ab"]
 

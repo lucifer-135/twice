@@ -85,6 +85,14 @@ function cleanOutcome(handler) {
   return data.outcomes[`${handler}-clean-a`];
 }
 
+/** List which delivery made each AWS call of a race, such as [1, 2, 2, 1]. */
+function turnsOf(schedule) {
+  const racing = schedule.steps.map((step) => step.invocation);
+  return data.outcomes[schedule.id].calls
+    .map((call) => racing.indexOf(call.invocation) + 1)
+    .filter((turn) => turn);
+}
+
 function faultOf(schedule) {
   return schedule.steps.find((step) => step.op === "fault");
 }
@@ -94,9 +102,8 @@ function describeMoment(schedule) {
   const fault = faultOf(schedule);
   if (schedule.kind === "duplicate") return "Delivered again after it was handled";
   if (schedule.kind === "concurrent") {
-    const names = { i1: "1st", i2: "2nd" };
-    const order = schedule.interleaving.map((invocation) => names[invocation]);
-    return `Calls in this order: ${order.join(", ")}`;
+    const order = turnsOf(schedule).join(", ");
+    return `Two deliveries at once, with calls in the order ${order}`;
   }
   if (!fault) return "Nothing goes wrong";
   if (fault.kind === "crash_at_end") return "Crash after its last call";
@@ -186,7 +193,9 @@ function plannedCalls(handler, delivery) {
 /** List the calls of a delivery, and the planned ones that it did not come to. */
 function rowsOf(schedule, delivery) {
   const { calls } = data.outcomes[schedule.id];
-  const made = calls.filter((call) => call.invocation === delivery.invocation);
+  const made = calls
+    .map((call, index) => ({ ...call, turn: turnText(schedule, index, calls.length) }))
+    .filter((call) => call.invocation === delivery.invocation);
   const planned = plannedCalls(schedule.handler, delivery);
   // After an error the handler may go another way, and then nothing was left out.
   const isOnPlan = made.every(
@@ -195,6 +204,11 @@ function rowsOf(schedule, delivery) {
   );
   const missed = isOnPlan ? planned.slice(made.length) : [];
   return [...made, ...missed.map((call) => ({ ...call, applied: false, error: null }))];
+}
+
+/** In a race, say when a call ran, because two slips share one order. */
+function turnText(schedule, index, count) {
+  return schedule.interleaving ? `call ${index + 1} of ${count}` : "";
 }
 
 function stateOf(call) {
@@ -210,6 +224,7 @@ function stateOf(call) {
 
 function callRow(call) {
   const { symbol, text, note } = stateOf(call);
+  const about = [`line ${call.line}`, call.turn, note].filter(Boolean).join(", ");
   return el(
     "div",
     { class: "row" },
@@ -218,7 +233,7 @@ function callRow(call) {
       "span",
       {},
       el("b", {}, capital(call.label)),
-      el("small", {}, note ? `line ${call.line}, ${note}` : `line ${call.line}`),
+      el("small", {}, about),
     ),
   );
 }
@@ -582,7 +597,6 @@ function explain(scheduleId, name) {
   return sentences.join(" ");
 }
 
-
 /**
  * Put the papers of a run on the desk, with the ways to choose another moment.
  *
@@ -603,6 +617,7 @@ function desk(scheduleId, name, onSelect = () => {}) {
 
   function setTimeline(id) {
     timeline = data.timelines[id];
+    if (data.schedules[id].interleaving) timeline = distinctOrders(timeline, id);
     const stops = timeline.every((each) => data.schedules[each].kind in STOPS);
     torn = stops ? tearSlip(timeline, choose) : null;
     if (torn) firstPlace.replaceChildren(torn.paper);
@@ -645,26 +660,61 @@ function desk(scheduleId, name, onSelect = () => {}) {
 
 /** List the runs of a timeline that has no place to tear, as radio buttons. */
 function choiceList(timeline, select) {
-  const { kind } = data.schedules[timeline[0]];
-  const title =
-    kind === "concurrent" ? "Pick the order of the calls" : "Pick the call that fails";
+  if (data.schedules[timeline[0]].interleaving) return orderList(timeline, select);
+  const title = "Pick the call that fails";
   return el(
     "div",
     { class: "choices", role: "radiogroup", "aria-label": title },
     el("h2", {}, title),
     ...timeline.map((id) => {
       const schedule = data.schedules[id];
-      const { calls } = cleanOutcome(schedule.handler);
-      const text =
-        kind === "concurrent"
-          ? describeMoment(schedule)
-          : capital(calls[faultOf(schedule).call - 1].label);
-      return choice(id, text, describeCall(schedule), select);
+      const call = cleanOutcome(schedule.handler).calls[faultOf(schedule).call - 1];
+      const [text, about] = [capital(call.label), describeCall(schedule)];
+      const words = el("span", {}, el("b", {}, text), el("small", {}, about));
+      return choice(id, `${text}, ${about}`, words, select);
     }),
   );
 }
 
-function choice(scheduleId, text, about, select) {
+/**
+ * Keep one run for each order that really happened.
+ *
+ * A delivery that stops early makes different plans end in the same order.
+ */
+function distinctOrders(timeline, chosenId) {
+  const runs = new Map();
+  for (const id of timeline) {
+    const order = turnsOf(data.schedules[id]).join();
+    if (!runs.has(order) || id === chosenId) runs.set(order, id);
+  }
+  return [...runs.values()];
+}
+
+/** List the orders of a race. Each square is an AWS call, in its slip's color. */
+function orderList(timeline, select) {
+  const { handler, kind } = data.schedules[timeline[0]];
+  const tried = Object.values(data.schedules).filter(
+    (schedule) => schedule.handler === handler && schedule.kind === kind,
+  ).length;
+  const shown = data.timelines[timeline[0]].length;
+  const title = "Pick the order of the calls";
+  const hint = "Both deliveries run at once. 1 is a call of the first, 2 of the second.";
+  const rest = tried > shown ? ` Twice tried ${tried} orders. These are the first.` : "";
+  return el(
+    "div",
+    { class: "choices", role: "radiogroup", "aria-label": title },
+    el("h2", {}, title),
+    el("p", {}, hint + rest),
+    ...timeline.map((id) => {
+      const turns = turnsOf(data.schedules[id]);
+      const squares = turns.map((turn) => el("i", { class: `turn by-${turn}` }, turn));
+      const content = el("span", { class: "turns" }, ...squares);
+      return choice(id, turns.join(", "), content, select);
+    }),
+  );
+}
+
+function choice(scheduleId, text, content, select) {
   const { name, symbol, text: verdict } = judge(scheduleId);
   return el(
     "label",
@@ -673,11 +723,11 @@ function choice(scheduleId, text, about, select) {
       type: "radio",
       name: "moment",
       value: scheduleId,
-      "aria-label": `${text}, ${about}: ${verdict}`,
+      "aria-label": `${text}: ${verdict}`,
       onchange: () => select(scheduleId),
     }),
     el("span", { class: `end ${name}`, "aria-hidden": "true" }, symbol),
-    el("span", {}, el("b", {}, text), about ? el("small", {}, about) : null),
+    content,
   );
 }
 
