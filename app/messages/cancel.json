@@ -1,0 +1,8 @@
+[
+  {
+    "kind": "cancel",
+    "drive_id": "abcdefghij",
+    "request_id": "r-3001",
+    "expires_at": 1797645600
+  }
+]

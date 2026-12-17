@@ -1,0 +1,10 @@
+{
+  "kind": "claim",
+  "drive_id": "abcdefghij",
+  "request_id": "r-3002",
+  "expires_at": 1797645600,
+  "depot_id": "depot-3",
+  "shelter_id": "shelter-2",
+  "badge": "badge-2",
+  "blankets": 40
+}

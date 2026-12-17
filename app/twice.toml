@@ -1,0 +1,28 @@
+# What Twice tests in the blanket app: the handler that takes blankets from a depot
+# and puts them back. Run this in the repository's root folder:
+#   uv run twice scan --config app/twice.toml --out twice-app-report
+
+[handler.claim_last_bundle]
+entry = "worker/claims.py:handler"
+setup = "setup.py:create_drive"
+messages = "messages/claim.json"
+# Another volunteer wants the same bundle at the same moment.
+conflict_message = "messages/other_claim.json"
+max_receive_count = 5
+visibility_timeout_seconds = 60
+phrases."dynamodb:AppStock" = "{delta} blankets taken out"
+
+[handler.claim_on_empty_depot]
+entry = "worker/claims.py:handler"
+setup = "setup.py:create_drive_with_empty_depot"
+messages = "messages/claim.json"
+max_receive_count = 5
+visibility_timeout_seconds = 60
+
+[handler.cancel_claim]
+entry = "worker/claims.py:handler"
+setup = "setup.py:create_drive_with_claim"
+messages = "messages/cancel.json"
+max_receive_count = 5
+visibility_timeout_seconds = 60
+phrases."dynamodb:AppStock" = "{delta} blankets put back"
