@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum, auto
@@ -182,6 +183,75 @@ def _plain_value(value: object) -> object:
     return value
 
 
+def state_writes(call: CallRecord) -> list[tuple[str, dict | str]]:
+    """List what a call changed: each resource, with an item, its key or an object key.
+
+    Writes that did not take effect are left out: a condition that failed, a
+    cancelled transaction, and batch items that DynamoDB refused.
+    """
+    if (
+        not call.applied
+        or classify_call(call.service, call.operation) is not EffectClass.STATE_WRITE
+    ):
+        return []
+    if call.service == "s3":
+        return [(resource_of(call), call.params["Key"])]
+    return [
+        (f"dynamodb:{_last_segment(table)}", write.get("Item") or write["Key"])
+        for table, write in _dynamodb_writes(call)
+    ]
+
+
+def _dynamodb_writes(call: CallRecord) -> list[tuple[str, dict]]:
+    params = plain_params(call)
+    if call.operation == "TransactWriteItems":
+        return [
+            (part["TableName"], part)
+            for item in params["TransactItems"]
+            for kind, part in item.items()
+            if kind != "ConditionCheck"
+        ]
+    if call.operation == "BatchWriteItem":
+        refused = _plain_tree(call.unprocessed_items)
+        return [
+            (table, write)
+            for table, requests in params["RequestItems"].items()
+            for request in requests
+            if request not in refused.get(table, [])
+            for write in request.values()
+        ]
+    return [(params["TableName"], params)]
+
+
+def outbound_effects(call: CallRecord) -> list[tuple[str, dict]]:
+    """List every message that a call sent, as a resource with the message's fields."""
+    if (
+        not call.applied
+        or classify_call(call.service, call.operation) is not EffectClass.OUTBOUND
+    ):
+        return []
+    if call.operation == "PutEvents":
+        return [
+            (
+                f"events:{_last_segment(entry.get('EventBusName', 'default'))}",
+                _without(entry, "EventBusName"),
+            )
+            for entry in call.params["Entries"]
+        ]
+    if call.operation == "SendMessageBatch":
+        # An entry's Id only serves to match it with its own result.
+        return [
+            (resource_of(call), _without(entry, "Id"))
+            for entry in call.params["Entries"]
+        ]
+    message = _without(call.params, *TARGET_PARAMETERS[call.service])
+    return [(resource_of(call), message)]
+
+
+def _without(fields: dict, *names: str) -> dict:
+    return {name: value for name, value in fields.items() if name not in names}
+
+
 def has_not_exists_condition(call: CallRecord, key_attribute: str) -> bool:
     """Say whether a write only succeeds when its item does not exist yet."""
     if "TransactItems" in call.params:
@@ -219,6 +289,11 @@ def _not_exists_names(condition: ConditionBase) -> set[str]:
     }
 
 
+def item_key(item: dict, key_names: Iterable[str]) -> str:
+    """Write the key of an item as text, in the form that snapshots use."""
+    return json.dumps({name: item[name] for name in key_names}, sort_keys=True)
+
+
 @dataclass
 class Snapshot:
     """Everything in the mocked account.
@@ -247,8 +322,7 @@ def _read_tables() -> dict[str, dict[str, dict]]:
             for page in client.get_paginator("scan").paginate(TableName=table):
                 for typed_item in page["Items"]:
                     item = _plain_attributes(typed_item)
-                    key = {name: item[name] for name in key_names}
-                    tables[table][json.dumps(key, sort_keys=True)] = item
+                    tables[table][item_key(item, key_names)] = item
     return tables
 
 

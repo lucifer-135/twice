@@ -10,8 +10,10 @@ from twice.effects import (
     call_label,
     classify_call,
     has_not_exists_condition,
+    outbound_effects,
     plain_params,
     resource_of,
+    state_writes,
     take_snapshot,
 )
 from twice.events import SqsMessage, make_event, make_record
@@ -289,3 +291,116 @@ def test_control_overwrite_leaves_the_same_state_on_redelivery(load_bench_handle
     assert list(after_one.tables["Requests"].values()) == [
         {"request_id": "r-1001", "status": "received"}
     ]
+
+
+DEPOT_KEY = {"depot_id": {"S": "d-1"}}
+ITEM_R1, ITEM_R2 = ({"request_id": {"S": ref}} for ref in ("r-1", "r-2"))
+
+
+@pytest.mark.parametrize(
+    ("made_call", "expected"),
+    [
+        (
+            call("dynamodb", "UpdateItem", TableName="Stock", Key=DEPOT_KEY),
+            [("dynamodb:Stock", {"depot_id": "d-1"})],
+        ),
+        (
+            call(
+                "dynamodb",
+                "TransactWriteItems",
+                TransactItems=[
+                    {"Put": {"TableName": "Requests", "Item": ITEM_R1}},
+                    {"ConditionCheck": {"TableName": "Depots", "Key": DEPOT_KEY}},
+                    {"Update": {"TableName": "Stock", "Key": DEPOT_KEY}},
+                ],
+            ),
+            [
+                ("dynamodb:Requests", {"request_id": "r-1"}),
+                ("dynamodb:Stock", {"depot_id": "d-1"}),
+            ],
+        ),
+        (
+            call("s3", "PutObject", Bucket="receipts", Key="r-1.txt", Body=b"x"),
+            [("s3:receipts", "r-1.txt")],
+        ),
+        (call("sns", "Publish", TopicArn=TOPIC_ARN, Message="van"), []),
+    ],
+)
+def test_state_writes_names_each_written_item(made_call, expected):
+    made_call.applied = True
+
+    assert state_writes(made_call) == expected
+
+
+def test_state_writes_leaves_out_what_did_not_take_effect():
+    refused = call("dynamodb", "UpdateItem", TableName="Stock", Key=DEPOT_KEY)
+    batch = call(
+        "dynamodb",
+        "BatchWriteItem",
+        RequestItems={
+            "Requests": [
+                {"PutRequest": {"Item": ITEM_R1}},
+                {"DeleteRequest": {"Key": ITEM_R2}},
+            ]
+        },
+    )
+    batch.applied = True
+    batch.unprocessed_items = {"Requests": [{"PutRequest": {"Item": ITEM_R1}}]}
+
+    assert state_writes(refused) == []
+    assert state_writes(batch) == [("dynamodb:Requests", {"request_id": "r-2"})]
+
+
+QUEUE_URL = "https://sqs.ap-south-1.amazonaws.com/123456789012/notices"
+
+
+@pytest.mark.parametrize(
+    ("made_call", "expected"),
+    [
+        (
+            call("sns", "Publish", TopicArn=TOPIC_ARN, Message="van"),
+            [("sns:drive-events", {"Message": "van"})],
+        ),
+        (
+            call("sqs", "SendMessage", QueueUrl=QUEUE_URL, MessageBody="a"),
+            [("sqs:notices", {"MessageBody": "a"})],
+        ),
+        (
+            call(
+                "sqs",
+                "SendMessageBatch",
+                QueueUrl=QUEUE_URL,
+                Entries=[
+                    {"Id": "0", "MessageBody": "a"},
+                    {"Id": "1", "MessageBody": "b"},
+                ],
+            ),
+            [
+                ("sqs:notices", {"MessageBody": "a"}),
+                ("sqs:notices", {"MessageBody": "b"}),
+            ],
+        ),
+        (
+            call(
+                "events",
+                "PutEvents",
+                Entries=[
+                    {"Detail": "{}"},
+                    {"Detail": "{}", "EventBusName": "drive"},
+                ],
+            ),
+            [("events:default", {"Detail": "{}"}), ("events:drive", {"Detail": "{}"})],
+        ),
+        (call("dynamodb", "UpdateItem", TableName="Stock", Key=DEPOT_KEY), []),
+    ],
+)
+def test_outbound_effects_names_each_sent_message(made_call, expected):
+    made_call.applied = True
+
+    assert outbound_effects(made_call) == expected
+
+
+def test_outbound_effects_leaves_out_a_failed_call():
+    failed = call("sns", "Publish", TopicArn=TOPIC_ARN, Message="van")
+
+    assert outbound_effects(failed) == []
