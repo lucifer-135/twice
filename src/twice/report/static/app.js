@@ -953,24 +953,57 @@ function unmodeledView(handler) {
   ];
 }
 
+const BASELINE_NAMES = {
+  naive: "A second delivery alone",
+  invocation: "Crashes of whole runs",
+};
+
 function benchView() {
-  const rows = data.bench.rows.map((row) => [
-    row.case_id,
-    row.expected_tw ?? "none",
-    row.expected_tw ? (row.detected ? "✓ yes" : "✕ no") : "nothing to find",
-    row.found_tw ?? "none",
-    row.false_positive ? "✕ yes" : "no",
-    row.note,
-  ]);
+  const { rows } = data.bench;
+  const bugs = rows.filter((row) => row.expected_tw);
+  const correct = rows.filter((row) => !row.expected_tw);
+  const alarms = correct.filter((row) => row.false_positive);
+  const countFound = (table) =>
+    table.filter((row) => row.expected_tw && row.detected).length;
+  // The spaces do not break, so a mark stays on the line of its word.
+  const result = (row) => {
+    if (!row) return "";
+    if (row.expected_tw) return row.detected ? "✓\u00a0found" : "✕\u00a0missed";
+    return row.false_positive ? "✕\u00a0false\u00a0alarm" : "✓\u00a0no\u00a0alarm";
+  };
+  const baselines = Object.entries(data.baselines);
   return [
     heading(
-      "How many known bugs Twice finds",
+      `Twice finds ${countFound(rows)} of ${bugs.length} known bugs`,
+      ...baselines.map(([name, baseline]) =>
+        fact(`${BASELINE_NAMES[name]}: ${countFound(baseline.rows)}`),
+      ),
+      fact(`False alarms on ${correct.length} correct handlers: ${alarms.length}`),
       fact("Measured on this benchmark only."),
     ),
     el(
       "section",
       { class: "paper proof" },
-      table(["Case", "Bug in it", "Found", "Named as", "False alarm", "Note"], rows),
+      table(
+        [
+          "Case",
+          "Bug in it",
+          "Twice",
+          "Named as",
+          ...baselines.map(([name]) => BASELINE_NAMES[name]),
+          "Note",
+        ],
+        rows.map((row) => [
+          row.case_id,
+          row.expected_tw ?? "none",
+          result(row),
+          row.found_tw ?? "none",
+          ...baselines.map(([, baseline]) =>
+            result(baseline.rows.find(({ case_id }) => case_id === row.case_id)),
+          ),
+          row.note,
+        ]),
+      ),
     ),
   ];
 }

@@ -111,8 +111,8 @@ def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
     if unknown:
         raise ConfigError(f"handler.{name}: unknown {', '.join(sorted(unknown))}")
 
-    entry_file, entry_function = _split_reference(name, "entry", table["entry"])
-    setup_file, setup_function = _split_reference(name, "setup", table["setup"])
+    entry_file, entry_function = split_reference(name, "entry", table["entry"])
+    setup_file, setup_function = split_reference(name, "setup", table["setup"])
     settings = {key: table[key] for key in OPTIONAL_KEYS & table.keys()}
     return HandlerConfig(
         name=name,
@@ -126,7 +126,7 @@ def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
     )
 
 
-def _split_reference(name: str, key: str, reference: str) -> tuple[str, str]:
+def split_reference(name: str, key: str, reference: str) -> tuple[str, str]:
     # Split at the last colon, because a Windows path can start with "C:".
     file_path, _, function = reference.rpartition(":")
     if not file_path.endswith(".py") or not function:

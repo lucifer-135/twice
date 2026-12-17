@@ -14,7 +14,7 @@ from twice.classifier import Finding, FindingGroup
 from twice.faults import FaultKind
 from twice.outcomes import Outcome, write_redacted_json, write_run_files
 from twice.redact import redact_strings
-from twice.schedules import Schedule, from_json
+from twice.schedules import BASELINES, Schedule, from_json
 
 STATIC_FILES = Path(__file__).parent / "static"
 SHOWN_MESSAGE_FIELDS = 3
@@ -92,6 +92,11 @@ def write_page(out_dir: Path, intro: str | None = None) -> None:
         "outcomes": {name: asdict(one) for name, one in outcomes.items()},
         "coverage": _read_if_present(out_dir / "coverage.json") or {},
         "bench": _read_if_present(out_dir / "bench.json"),
+        "baselines": {
+            name: table
+            for name in BASELINES
+            if (table := _read_if_present(out_dir / f"bench-{name}.json"))
+        },
         "confirm": _read_proofs(out_dir / "confirm", finding_by_id, outcomes),
         "clean": clean_handlers(findings, schedules, outcomes),
         "unmodeled": _reasons_by_handler(

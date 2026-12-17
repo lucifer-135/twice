@@ -459,6 +459,17 @@ def test_error_inside_twice_is_not_clean(scanned, monkeypatch):
     assert data["unmodeled"] == {"app": ["RuntimeError: broken"]}
 
 
+def test_page_compares_the_benchmark_with_simpler_tests(write):
+    out = write(bench={"rows": [], "baseline": "twice"})
+    assert read_data(out)["baselines"] == {}
+
+    naive = {"rows": [{"case_id": "tw01", "detected": True}], "baseline": "naive"}
+    (out / "bench-naive.json").write_text(json.dumps(naive), encoding="utf-8")
+    write_page(out)
+
+    assert read_data(out)["baselines"] == {"naive": naive}
+
+
 def test_report_command_picks_up_newer_files(write, tmp_path, monkeypatch, capsys):
     out = write()
     # The source may be gone, for example when the report was copied.

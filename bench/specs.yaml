@@ -1,0 +1,147 @@
+# TwiceBench: 12 handlers with a known bug and 6 correct ones.
+#
+# Each case lists what differs from the defaults. The comment above a case says which
+# delivery shows its bug. `python_env` names a folder in envs/ with older packages.
+
+defaults:
+  setup: setup_depot.py:create_resources
+  bodies:
+    - &request_1 {request_id: r-1001, depot_id: d-1, quantity: 40}
+  settings:
+    phrases:
+      dynamodb:Stock: "{delta} blankets taken out"
+      sns:drive-events: Van notice sent
+
+cases:
+  # Any second delivery after the write.
+  - id: tw01
+    handler: handlers/tw01_blanket_dispatch.py:handler
+    expected_tw: TW01
+    expected_verdict: DUPLICATED
+    expected_resource: dynamodb:Stock
+
+  # A crash after call 2, which marks the request as done.
+  - id: tw02
+    handler: handlers/tw02_marker_before_dispatch.py:handler
+    settings:
+      markers: [dynamodb:Requests]
+    expected_tw: TW02
+    expected_verdict: LOST
+    expected_resource: dynamodb:Stock
+
+  # Two deliveries at the same time that both read before either of them writes.
+  - id: tw03
+    handler: handlers/tw03_blanket_return_race.py:handler
+    settings:
+      phrases:
+        dynamodb:Stock: "{delta} blankets returned"
+    expected_tw: TW03
+    expected_verdict: DUPLICATED
+    expected_resource: dynamodb:Stock
+
+  # A second delivery to a new execution environment.
+  - id: tw04
+    handler: handlers/tw04_warm_cache_dedup.py:handler
+    expected_tw: TW04
+    expected_verdict: DUPLICATED
+    expected_resource: dynamodb:Stock
+
+  # No delivery: Twice reads the key that the handler saves.
+  - id: tw05
+    handler: handlers/tw05_messageid_dedup.py:handler
+    expected_tw: TW05
+    expected_verdict: RISK
+    expected_resource: dynamodb:Dedup
+
+  # A crash between the notice and the transaction.
+  - id: tw06
+    handler: handlers/tw06_notify_before_commit.py:handler
+    settings:
+      markers: [dynamodb:Requests]
+    expected_tw: TW06
+    expected_verdict: DUPLICATED
+    expected_resource: sns:drive-events
+
+  # A batch of two whose second request fails.
+  - id: tw07a
+    handler: handlers/tw07a_batch_replay.py:handler
+    bodies:
+      - *request_1
+      - &request_2 {request_id: r-1002, depot_id: d-2, quantity: 40}
+    settings:
+      batch_size: 2
+    expected_tw: TW07a
+    expected_verdict: DUPLICATED
+    expected_resource: dynamodb:Stock
+
+  # A batch of two whose second request fails.
+  - id: tw07b
+    handler: handlers/tw07b_silent_loss.py:handler
+    bodies: [*request_1, *request_2]
+    settings:
+      batch_size: 2
+      report_batch_item_failures: true
+    expected_tw: TW07b
+    expected_verdict: LOST
+    expected_resource: dynamodb:Stock
+
+  # A crash after call 1, in which Powertools locks the request.
+  - id: tw08
+    handler: handlers/tw08_powertools_no_context.py:handler
+    expected_tw: TW08
+    expected_verdict: LOST
+    expected_resource: dynamodb:Stock
+
+  # A second delivery after 60 seconds, when the record of 30 seconds is gone.
+  - id: tw09
+    handler: handlers/tw09_powertools_short_expiry.py:handler
+    settings:
+      visibility_timeout_seconds: 60
+    expected_tw: TW09
+    expected_verdict: DUPLICATED
+    expected_resource: dynamodb:Stock
+
+  # A crash after call 1. Powertools 1.26.6 has no way to set the lock's end.
+  - id: pt_1038
+    handler: handlers/pt_1038.py:handler
+    python_env: pt1266
+    expected_tw: TW08
+    expected_verdict: LOST
+    expected_resource: dynamodb:Stock
+
+  # A timeout after call 3, so that the second request starts with 0 ms left.
+  - id: pt_4759
+    handler: handlers/pt_4759.py:handler
+    python_env: pt241
+    bodies: [*request_1, *request_2]
+    settings:
+      batch_size: 2
+    expected_tw: TW08
+    expected_verdict: LOST
+    expected_resource: dynamodb:Stock
+
+  # The correct handlers. Any finding here is a false alarm.
+  - id: tw01_fixed
+    handler: handlers/tw01_blanket_dispatch_fixed.py:handler
+
+  - id: tw03_fixed
+    handler: handlers/tw03_blanket_return_race_fixed.py:handler
+    settings:
+      phrases:
+        dynamodb:Stock: "{delta} blankets returned"
+
+  - id: tw05_business_key_fixed
+    handler: handlers/tw05_business_key_fixed.py:handler
+
+  - id: rbif_correct
+    handler: handlers/rbif_correct.py:handler
+    bodies: [*request_1, *request_2]
+    settings:
+      batch_size: 2
+      report_batch_item_failures: true
+
+  - id: powertools_correct
+    handler: handlers/powertools_correct.py:handler
+
+  - id: control_overwrite
+    handler: handlers/control_overwrite.py:handler

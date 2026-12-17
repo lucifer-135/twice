@@ -7,6 +7,10 @@ from twice.config import HandlerConfig
 from twice.faults import FaultKind
 
 ENVIRONMENTS = ("warm", "cold")
+# Simpler tests that the benchmark compares Twice with.
+NAIVE = "naive"
+INVOCATION = "invocation"
+BASELINES = (NAIVE, INVOCATION)
 PARTIAL_BATCH = "partial_batch"
 CALL_FAULTS = (
     FaultKind.CRASH_BEFORE,
@@ -120,6 +124,20 @@ def enumerate_schedules(
         if _has_partial_batches(cfg) and second_message_calls:
             schedules.append(_partial_batch(cfg, env, call=single_call_count + 1))
     return schedules
+
+
+def belongs_to_baseline(schedule: Schedule, baseline: str) -> bool:
+    """Say whether a simpler test would run this schedule too.
+
+    `naive` only delivers each message a second time. `invocation` only stops whole
+    invocations, before their first call or after their last one.
+    """
+    if baseline == NAIVE:
+        return (schedule.kind, schedule.env) == ("duplicate", "warm")
+    is_before_first_call = schedule.kind == FaultKind.CRASH_BEFORE and any(
+        step.call == 1 for step in schedule.steps
+    )
+    return is_before_first_call or schedule.kind == FaultKind.CRASH_AT_END
 
 
 def unexplored_kinds(cfg: HandlerConfig) -> list[str]:

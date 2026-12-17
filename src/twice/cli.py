@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from twice.schedules import BASELINES
+
 CANNOT_JUDGE = 2
 
 
@@ -21,6 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = _parse(argv)
     if arguments.command == "report":
         return _report(arguments)
+    if arguments.command == "bench":
+        return _bench(arguments)
     if not arguments.config.is_file():
         print(f"twice: there is no file {arguments.config}", file=sys.stderr)
         return CANNOT_JUDGE
@@ -67,11 +71,24 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     report.add_argument(
         "--intro", type=Path, metavar="PATH", help="HTML to show above the results"
     )
+    bench = commands.add_parser(
+        "bench", help="run handlers with known bugs, and count what is found"
+    )
+    bench.add_argument(
+        "--specs", type=Path, default=Path("bench/specs.yaml"), metavar="PATH"
+    )
+    bench.add_argument(
+        "--baseline",
+        choices=["twice", *BASELINES],
+        default="twice",
+        help="twice: every schedule. naive: only a second delivery. invocation: "
+        "only crashes of a whole invocation. (default: twice)",
+    )
     for command in (scan, confirm):
         command.add_argument(
             "--config", type=Path, default=Path("twice.toml"), metavar="PATH"
         )
-    for command in (scan, confirm, report):
+    for command in (scan, confirm, report, bench):
         command.add_argument(
             "--out", type=Path, default=Path("twice-report"), metavar="DIR"
         )
@@ -115,6 +132,23 @@ def _report(arguments: argparse.Namespace) -> int:
     print(f"Report: {page}")
     if arguments.open:
         webbrowser.open(page.resolve().as_uri())
+    return 0
+
+
+def _bench(arguments: argparse.Namespace) -> int:
+    # Imported here, because the other commands do not need it.
+    from twice.bench import run_bench
+
+    if not arguments.specs.is_file():
+        print(f"twice: there is no file {arguments.specs}", file=sys.stderr)
+        return CANNOT_JUDGE
+    table = run_bench(arguments.specs, arguments.baseline)
+    print(table.to_markdown())
+    is_baseline = arguments.baseline in BASELINES
+    name = f"bench-{arguments.baseline}.json" if is_baseline else "bench.json"
+    arguments.out.mkdir(parents=True, exist_ok=True)
+    (arguments.out / name).write_text(table.to_json(), encoding="utf-8")
+    print(f"Saved in {arguments.out / name}. `twice report` adds it to the page.")
     return 0
 
 
