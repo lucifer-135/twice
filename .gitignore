@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+twice-report/
+twice-app-report/
+build/
+envs/
+.aws-sam/
