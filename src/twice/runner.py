@@ -71,7 +71,7 @@ def run_schedule(
 ) -> RunResult:
     blocked_targets: list[str] = []
     with (
-        _lambda_environment() as region,
+        lambda_environment() as region,
         _shared_service_models(),
         mock_aws(),
         VirtualClock(clock_start) as clock,
@@ -277,7 +277,7 @@ def _unique(values: list[str]) -> list[str]:
 
 
 @contextmanager
-def _lambda_environment() -> Iterator[str]:
+def lambda_environment() -> Iterator[str]:
     """Set what Lambda sets, yield the Region, and undo every change at the end."""
     environment, path = dict(os.environ), list(sys.path)
     region = (

@@ -10,6 +10,7 @@ from enum import Enum, auto
 import boto3
 from boto3.dynamodb.conditions import AttributeBase, ConditionBase
 from boto3.dynamodb.types import Binary, TypeDeserializer
+from botocore.client import BaseClient
 
 from twice.recorder import CallRecord
 
@@ -317,13 +318,21 @@ def _read_tables() -> dict[str, dict[str, dict]]:
     for names in client.get_paginator("list_tables").paginate():
         for table in names["TableNames"]:
             schema = client.describe_table(TableName=table)["Table"]["KeySchema"]
-            key_names = [part["AttributeName"] for part in schema]
-            tables[table] = {}
-            for page in client.get_paginator("scan").paginate(TableName=table):
-                for typed_item in page["Items"]:
-                    item = _plain_attributes(typed_item)
-                    tables[table][item_key(item, key_names)] = item
+            tables[table] = index_items(scan_table(client, table), schema)
     return tables
+
+
+def scan_table(client: BaseClient, table: str) -> list[dict]:
+    """Return every item of a table, with the typed values that DynamoDB sends."""
+    pages = client.get_paginator("scan").paginate(TableName=table, ConsistentRead=True)
+    return [item for page in pages for item in page["Items"]]
+
+
+def index_items(typed_items: list[dict], key_schema: list[dict]) -> dict[str, dict]:
+    """Map the key of each item, as JSON, to the item with plain values."""
+    key_names = [part["AttributeName"] for part in key_schema]
+    items = [_plain_attributes(item) for item in typed_items]
+    return {item_key(item, key_names): item for item in items}
 
 
 def _read_buckets() -> dict[str, dict[str, str]]:

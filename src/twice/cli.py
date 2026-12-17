@@ -18,6 +18,11 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     arguments = _parse(argv)
+    if not arguments.config.is_file():
+        print(f"twice: there is no file {arguments.config}", file=sys.stderr)
+        return CANNOT_JUDGE
+    if arguments.command == "confirm":
+        return _confirm(arguments)
     return _scan(arguments.config, arguments.out, arguments.handlers)
 
 
@@ -27,25 +32,40 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         description="Find messages that an SQS-triggered handler applies twice or "
         "loses.",
     )
-    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+    commands = parser.add_subparsers(
+        dest="command", required=True, metavar="COMMAND"
+    )
     scan = commands.add_parser(
         "scan",
         help="run every schedule of every handler",
         description="Exit code 0: no finding. 1: at least one finding. 2: at least "
         "one handler could not be judged.",
     )
-    scan.add_argument("--config", type=Path, default=Path("twice.toml"), metavar="PATH")
-    scan.add_argument("--out", type=Path, default=Path("twice-report"), metavar="DIR")
     scan.add_argument(
         "handlers", nargs="*", metavar="HANDLER", help="default: every handler"
     )
+    confirm = commands.add_parser(
+        "confirm",
+        help="repeat one finding on real AWS, in a stack that is deleted afterwards",
+        description="Deploys a stack to your own AWS account, which can cost money. "
+        "Exit code 0: confirmed. 1: not reproduced. 2: not confirmable, or an error.",
+    )
+    confirm.add_argument("finding_id", metavar="FINDING")
+    confirm.add_argument(
+        "--keep-stack", action="store_true", help="do not delete the stack"
+    )
+    confirm.add_argument("--region", help="default: the Region of your AWS profile")
+    for command in (scan, confirm):
+        command.add_argument(
+            "--config", type=Path, default=Path("twice.toml"), metavar="PATH"
+        )
+        command.add_argument(
+            "--out", type=Path, default=Path("twice-report"), metavar="DIR"
+        )
     return parser.parse_args(argv)
 
 
 def _scan(config: Path, out: Path, handlers: list[str]) -> int:
-    if not config.is_file():
-        print(f"twice: there is no file {config}", file=sys.stderr)
-        return CANNOT_JUDGE
     targets = [f"{config}::{handler}" for handler in handlers] or [str(config)]
     options = ["--twice", "--twice-config", str(config), "--twice-out", str(out)]
     # The plugin prints one line for each bug instead of one for each schedule. The
@@ -58,3 +78,29 @@ def _scan(config: Path, out: Path, handlers: list[str]) -> int:
     if json.loads((out / "unmodeled.json").read_text(encoding="utf-8")):
         return CANNOT_JUDGE
     return int(exit_code)
+
+
+def _confirm(arguments: argparse.Namespace) -> int:
+    # Imported here, because `twice scan` does not need it.
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from twice.config import ConfigError, load_config
+    from twice.confirm.run import run_confirm, write_result
+    from twice.confirm.stack import ConfirmError
+    from twice.redact import redact_text
+
+    try:
+        result = run_confirm(
+            arguments.finding_id,
+            arguments.out,
+            load_config(arguments.config),
+            keep_stack=arguments.keep_stack,
+            region=arguments.region,
+        )
+    except (BotoCoreError, ClientError, ConfigError, ConfirmError) as error:
+        print(f"twice: {redact_text(str(error))}", file=sys.stderr)
+        return CANNOT_JUDGE
+    path = write_result(result, arguments.out)
+    print(f"{result.status}  {result.finding_id}  {redact_text(result.note)}".rstrip())
+    print(f"Saved in {path}")
+    return {"CONFIRMED": 0, "NOT_REPRODUCED": 1}.get(result.status, CANNOT_JUDGE)
