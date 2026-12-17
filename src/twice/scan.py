@@ -194,6 +194,7 @@ class Scan:
             single_fault_total=len(one_at_a_time),
             interleavings_run=sum(one.id in judged for one in at_once),
             interleavings_total=count_interleavings(planned.single_call_count),
+            cap=planned.cfg.max_interleavings,
             reduction_applied=False,
             not_explored=list_unexplored(planned.cfg),
         )

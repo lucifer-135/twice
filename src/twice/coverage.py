@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from twice.config import HandlerConfig
 from twice.schedules import unexplored_kinds
 
-INTERLEAVING_CAP = 2000
 NEVER_EXPLORED = [
     "two faults in one run",
     "faults on paths the clean run did not take",
@@ -27,9 +26,9 @@ class CoverageStats:
     single_fault_total: int
     interleavings_run: int
     interleavings_total: int
+    cap: int
     reduction_applied: bool
     not_explored: list[str]
-    cap: int = INTERLEAVING_CAP
 
 
 def coverage_line(stats: CoverageStats, findings: int) -> str:

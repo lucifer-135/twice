@@ -59,11 +59,11 @@ def test_scan_prints_each_bug_once(scan, capsys):
 
     output = capsys.readouterr().out
     [line] = [line for line in output.splitlines() if "40 blankets taken" in line]
-    # Warm and cold: every schedule except crash_before and error, which fail
-    # before the write.
+    # Both races, and warm and cold every schedule except crash_before and error,
+    # which fail before the write.
     assert line == (
         "40 blankets taken out twice  TW01  tw01.py:14  "
-        "tw01-crash_after-warm-k1-v1  seen in 10 schedules"
+        "tw01-crash_after-warm-k1-v1  seen in 12 schedules"
     )
 
 

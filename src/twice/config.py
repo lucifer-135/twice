@@ -14,6 +14,7 @@ OPTIONAL_KEYS = {
     "max_receive_count",
     "visibility_timeout_seconds",
     "function_timeout_seconds",
+    "max_interleavings",
     "phrases",
     "markers",
     "python_env",
@@ -45,6 +46,9 @@ class HandlerConfig:
     max_receive_count: int = 3
     visibility_timeout_seconds: int = 30
     function_timeout_seconds: int = 10
+    # Two deliveries of 7 calls each already have 3,432 orders, and each one takes a
+    # run. All orders of up to 5 calls each fit in here.
+    max_interleavings: int = 500
     phrases: dict[str, str] = field(default_factory=dict)
     markers: list[str] = field(default_factory=list)
     python_env: str | None = None
@@ -62,6 +66,10 @@ class HandlerConfig:
             raise ConfigError(
                 f"handler.{self.name}: function_timeout_seconds must not exceed "
                 "visibility_timeout_seconds"
+            )
+        if self.max_interleavings < 0:
+            raise ConfigError(
+                f"handler.{self.name}: max_interleavings must be 0 or more"
             )
         if self.batch_size > len(self.bodies):
             noun = "message" if len(self.bodies) == 1 else "messages"

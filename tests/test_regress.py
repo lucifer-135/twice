@@ -44,6 +44,18 @@ def test_generated_test_fails_then_passes(scan, pytester):
     pytester.runpytest(folder / TEST_FILE).assert_outcomes(passed=1)
 
 
+def test_concurrent_lead_is_earliest_interleaving(scan, pytester):
+    """The test of a race replays the failing order with the fewest changes of turn."""
+    race = bench_source("tw03_blanket_return_race")
+
+    folder = scan({"tw03": race}, phrase="{delta} blankets put back")
+
+    [schedule] = folder.glob("*.json")
+    assert read_json(schedule)["interleaving"] == ["i1", "i2", "i2", "i1"]
+    [test_file] = folder.glob("*.py")
+    pytester.runpytest(test_file).assert_outcomes(failed=1)
+
+
 def test_generated_test_says_what_it_guards(scan):
     folder = scan({"tw01": bench_source("tw01_blanket_dispatch")})
 

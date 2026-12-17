@@ -48,8 +48,6 @@ class Gate(Protocol):
 
     def before_call(self, invocation: str) -> None: ...
 
-    def invocation_done(self, invocation: str) -> None: ...
-
 
 _shared_invocation: str | None = None
 _thread_invocation = threading.local()
@@ -75,6 +73,7 @@ class Recorder:
 
     `on_applied` is called after each call that took effect, before any fault that
     follows it. The AWS calls that it makes itself are neither recorded nor changed.
+    Set `gate` while several invocations run at once.
     """
 
     def __init__(
@@ -82,7 +81,6 @@ class Recorder:
         project_root: Path,
         entry_function: Callable,
         faults: list[Fault],
-        gate: Gate | None = None,
         on_deadline: Callable[[str], None] | None = None,
         on_crash: Callable[[], None] | None = None,
         on_applied: Callable[[CallRecord], None] | None = None,
@@ -90,10 +88,10 @@ class Recorder:
         self.calls: list[CallRecord] = []
         self.crash_fired: dict[str, bool] = {}
         self.unmodeled: list[str] = []
+        self.gate: Gate | None = None
         self._project_root = project_root.resolve()
         self._entry_definition = _definition_of(entry_function)
         self._faults = {(fault.invocation, fault.call): fault for fault in faults}
-        self._gate = gate
         self._on_deadline = on_deadline
         self._on_crash = on_crash
         self._on_applied = on_applied
@@ -126,8 +124,8 @@ class Recorder:
             # A dead process runs no cleanup code, so calls in `finally` blocks
             # must not reach AWS either.
             raise TwiceCrash(f"{invocation} has already crashed")
-        if self._gate:
-            self._gate.before_call(invocation)
+        if self.gate:
+            self.gate.before_call(invocation)
 
         if operation == "TransactWriteItems" and "ClientRequestToken" in params:
             # DynamoDB ignores a repeat with the same token for 10 minutes. Moto

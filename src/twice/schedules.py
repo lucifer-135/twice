@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, field
 
 from twice.config import HandlerConfig
 from twice.faults import FaultKind
+from twice.turnstile import interleavings
 
 ENVIRONMENTS = ("warm", "cold")
 # Simpler tests that the benchmark compares Twice with.
@@ -55,6 +56,8 @@ class Schedule:
     Messages that no step delivers arrive when the steps are over.
     A redelivery after a fault is not a step, because the queue causes it: the
     runner delivers again until every message is deleted or dead-lettered.
+    With an `interleaving`, the deliveries run at the same time and make their AWS
+    calls in that order.
     """
 
     id: str
@@ -106,7 +109,7 @@ def clean_schedule(cfg: HandlerConfig, schedule_id: str) -> Schedule:
 def enumerate_schedules(
     cfg: HandlerConfig, clean_call_count: int, single_call_count: int | None = None
 ) -> list[Schedule]:
-    """List every schedule with one duplicate or one fault, warm and cold.
+    """List every schedule with one duplicate, one fault or two deliveries at once.
 
     `clean_call_count` is the number of AWS calls that the handler makes for the
     first batch when nothing goes wrong. `single_call_count` is that number for the
@@ -124,6 +127,12 @@ def enumerate_schedules(
         schedules.append(_single_fault(cfg, env, FaultKind.CRASH_AT_END))
         if _has_partial_batches(cfg) and second_message_calls:
             schedules.append(_partial_batch(cfg, env, call=single_call_count + 1))
+    orders = interleavings(
+        single_call_count, single_call_count, cap=cfg.max_interleavings
+    )
+    schedules += [
+        _concurrent(cfg, order, number) for number, order in enumerate(orders, start=1)
+    ]
     return schedules
 
 
@@ -201,6 +210,27 @@ def _partial_batch(cfg: HandlerConfig, env: str, call: int) -> Schedule:
             Step("deliver", "i1", [message.ref for message in messages[:2]]),
             Step("fault", "i1", kind=FaultKind.ERROR, call=call),
         ],
+    )
+
+
+def _concurrent(cfg: HandlerConfig, interleaving: list[str], number: int) -> Schedule:
+    """Deliver the first message twice at once, as SQS does on rare occasions.
+
+    Lambda runs the two deliveries in two environments, so both start cold.
+    """
+    messages = _messages(cfg)
+    first = [messages[0].ref]
+    return Schedule(
+        id=f"{cfg.name}-{CONCURRENT}-cold-o{number}",
+        handler=cfg.name,
+        kind=CONCURRENT,
+        env="cold",
+        messages=messages,
+        steps=[
+            Step("deliver", "i1", first),
+            Step("deliver", "i2", first, receive_count=1),
+        ],
+        interleaving=interleaving,
     )
 
 

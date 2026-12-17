@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import botocore.session
 from moto import mock_aws
@@ -27,8 +27,10 @@ from twice.loader import load_handler
 from twice.recorder import CallRecord, Recorder, set_current_invocation
 from twice.schedules import Schedule, Step, clean_schedule
 from twice.sqs_model import Queue, QueueMessage, apply_outcome
+from twice.turnstile import Turnstile, run_concurrent
 
 DEFAULT_REGION = "ap-south-1"
+CONCURRENT_TIMEOUT_S = 30.0
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,7 @@ class _Run:
         )
         self._tables_after: dict[tuple[str, int], dict] = {}
         self._invocations: list[InvocationLog] = []
+        self._never_ended = False
         self._warnings: list[str] = []
 
     def execute(self) -> None:
@@ -152,8 +155,11 @@ class _Run:
         planned = _unique([ref for step in deliveries for ref in step.batch])
         for ref in planned:
             self._queue.add(self._messages[ref])
-        for step in deliveries:
-            self._deliver_step(step)
+        if self._schedule.interleaving:
+            self._deliver_at_once(deliveries, self._schedule.interleaving)
+        else:
+            for step in deliveries:
+                self._deliver(step.invocation, self._receive(step))
         for ref in self._messages:
             if ref not in planned:
                 self._queue.add(self._messages[ref])
@@ -166,6 +172,10 @@ class _Run:
             for call in self._recorder.calls
             if _is_unmodeled(call)
         ]
+        if self._never_ended:
+            unmodeled.append(
+                f"two deliveries at once did not end within {CONCURRENT_TIMEOUT_S:g} s"
+            )
         return RunResult(
             schedule_id=self._schedule.id,
             calls=self._recorder.calls,
@@ -178,14 +188,14 @@ class _Run:
             tables_after=self._tables_after,
         )
 
-    def _deliver_step(self, step: Step) -> None:
+    def _receive(self, step: Step) -> list[QueueMessage]:
         if step.after == "visibility_timeout":
             self._clock.advance(self._cfg.visibility_timeout_seconds)
         if step.receive_count is not None:
             # A duplicate delivery: SQS hands out another copy of the message.
             for ref in step.batch:
                 self._queue.add(self._messages[ref])
-        self._deliver(step.invocation, self._queue.receive_batch(len(step.batch)))
+        return self._queue.receive_batch(len(step.batch))
 
     def _drain(self) -> None:
         """Redeliver, as SQS does, until no message is left in the queue."""
@@ -204,22 +214,45 @@ class _Run:
     def _deliver(self, invocation: str, batch: list[QueueMessage]) -> None:
         if self._environment_ended:
             self._handler = self._import_handler()
-        log = self._invoke(invocation, batch)
-        self._invocations.append(log)
-        # A crash or a timeout ends the Lambda execution environment.
-        self._environment_ended = (
-            self._schedule.env == "cold" or log.outcome == "crashed"
-        )
-        apply_outcome(
-            self._queue,
-            batch,
-            raised=log.outcome != "returned",
-            response=log.response,
-            report_batch_item_failures=self._cfg.report_batch_item_failures,
-        )
-
-    def _invoke(self, invocation: str, batch: list[QueueMessage]) -> InvocationLog:
         self._started_at = self._clock.now()
+        set_current_invocation(invocation)
+        outcome, value = "returned", None
+        try:
+            with self._recorder:
+                value = self._call(self._handler, batch)
+        except (TwiceCrash, SystemExit):
+            outcome = "crashed"
+        except Exception as error:
+            outcome, value = "raised", error
+        self._finish(invocation, batch, outcome, value)
+
+    def _deliver_at_once(self, steps: list[Step], interleaving: list[str]) -> None:
+        """Run the deliveries side by side, each in an environment of its own."""
+        batches = {step.invocation: self._receive(step) for step in steps}
+        # Imported one after the other, because an import is not safe beside another.
+        handlers = {invocation: self._import_handler() for invocation in batches}
+        self._started_at = self._clock.now()
+
+        def deliver(invocation: str) -> object:
+            set_current_invocation(invocation, shared=False)
+            return self._call(handlers[invocation], batches[invocation])
+
+        turnstile = Turnstile(interleaving)
+        self._recorder.gate = turnstile
+        with self._recorder:
+            endings = run_concurrent(
+                {invocation: partial(deliver, invocation) for invocation in batches},
+                turnstile,
+                CONCURRENT_TIMEOUT_S,
+            )
+        self._recorder.gate = None
+        for invocation, (outcome, value) in endings.items():
+            if outcome == "hung":
+                self._never_ended = True
+                outcome = "crashed"
+            self._finish(invocation, batches[invocation], outcome, value)
+
+    def _call(self, handler: Callable, batch: list[QueueMessage]) -> object:
         event = make_event(
             [
                 make_record(
@@ -231,20 +264,20 @@ class _Run:
         context = FakeContext(
             self._cfg.name, self._cfg.function_timeout_seconds, self._clock.now
         )
-        outcome, response = "returned", None
-        exception: Exception | None = None
-        set_current_invocation(invocation)
-        try:
-            with self._recorder:
-                response = self._handler(event, context)
-        except (TwiceCrash, SystemExit):
-            outcome = "crashed"
-        except Exception as error:
-            outcome, exception = "raised", error
+        return handler(event, context)
 
+    def _finish(
+        self, invocation: str, batch: list[QueueMessage], outcome: str, value: object
+    ) -> None:
+        """Log a delivery that is over, and tell the queue.
+
+        `value` is what the handler returned, or the exception that it raised.
+        """
         if outcome != "crashed" and self._died(invocation):
-            outcome, exception, response = "crashed", None, None
-        return InvocationLog(
+            outcome = "crashed"
+        exception = value if outcome == "raised" else None
+        response = value if outcome == "returned" else None
+        log = InvocationLog(
             id=invocation,
             receive_counts={entry.message.ref: entry.receive_count for entry in batch},
             started_at=self._started_at,
@@ -252,6 +285,16 @@ class _Run:
             exception_type=type(exception).__name__ if exception else None,
             response=response,
             error=f"{type(exception).__name__}: {exception}" if exception else None,
+        )
+        self._invocations.append(log)
+        # A crash or a timeout ends the Lambda execution environment.
+        self._environment_ended = self._schedule.env == "cold" or outcome == "crashed"
+        apply_outcome(
+            self._queue,
+            batch,
+            raised=outcome != "returned",
+            response=response,
+            report_batch_item_failures=self._cfg.report_batch_item_failures,
         )
 
     def _died(self, invocation: str) -> bool:

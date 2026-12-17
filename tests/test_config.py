@@ -43,6 +43,7 @@ def test_load_config_reads_handler_and_defaults(write_config, tmp_path):
     assert orders.max_receive_count == 3
     assert orders.visibility_timeout_seconds == 30
     assert orders.function_timeout_seconds == 10
+    assert orders.max_interleavings == 500
     assert orders.python_env is None
 
 
@@ -80,6 +81,13 @@ def test_load_config_rejects_batch_larger_than_messages(write_config):
     with pytest.raises(
         ConfigError, match=r"batch_size \(2\) exceeds the 1 sample message"
     ):
+        load_config(path)
+
+
+def test_load_config_rejects_negative_max_interleavings(write_config):
+    path = write_config(REQUIRED_KEYS + "max_interleavings = -1")
+
+    with pytest.raises(ConfigError, match="max_interleavings must be 0 or more"):
         load_config(path)
 
 

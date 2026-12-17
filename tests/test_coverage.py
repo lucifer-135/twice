@@ -14,21 +14,21 @@ ZERO_FINDINGS = (
     ("stats", "expected"),
     [
         (
-            CoverageStats(10, 10, 20, 20, False, ["depth-2 faults", "HTTP effects"]),
+            CoverageStats(10, 10, 20, 20, 500, False, ["two faults", "HTTP effects"]),
             "explored 10 of 10 single-fault schedules and 20 of 20 two-delivery "
-            "interleavings (cap 2,000), over observed SDK-call sequences; "
-            "not explored: depth-2 faults, HTTP effects",
+            "interleavings (cap 500), over observed SDK-call sequences; "
+            "not explored: two faults, HTTP effects",
         ),
         (
-            CoverageStats(10, 10, 20, 20, True, ["depth-2 faults", "HTTP effects"]),
+            CoverageStats(10, 10, 20, 20, 500, True, ["two faults", "HTTP effects"]),
             "explored 10 of 10 single-fault schedules and 20 of 20 two-delivery "
-            "interleavings (cap 2,000), over observed SDK-call sequences, "
-            "after equivalence reduction; not explored: depth-2 faults, HTTP effects",
+            "interleavings (cap 500), over observed SDK-call sequences, "
+            "after equivalence reduction; not explored: two faults, HTTP effects",
         ),
         (
-            CoverageStats(10, 10, 2000, 3432, False, []),
-            "explored 10 of 10 single-fault schedules and 2,000 of 3,432 two-delivery "
-            "interleavings (cap 2,000), over observed SDK-call sequences; "
+            CoverageStats(10, 10, 500, 3432, 500, False, []),
+            "explored 10 of 10 single-fault schedules and 500 of 3,432 two-delivery "
+            "interleavings (cap 500), over observed SDK-call sequences; "
             "not explored: none",
         ),
     ],
@@ -39,7 +39,7 @@ def test_coverage_line_text(stats, expected):
 
 
 def test_coverage_line_zero_calls():
-    stats = CoverageStats(4, 4, 0, 0, False, [])
+    stats = CoverageStats(4, 4, 0, 0, 500, False, [])
 
     assert coverage_line(stats, findings=1).endswith("not explored: none")
     assert coverage_line(stats, findings=0).endswith(
@@ -88,4 +88,4 @@ def handler(event, context):
     dynamodb.get_item(TableName="Stock", Key=key)
 """
 
-    assert " of 6 two-delivery interleavings" in scan({"app": source})["app"]
+    assert "and 6 of 6 two-delivery interleavings" in scan({"app": source})["app"]
