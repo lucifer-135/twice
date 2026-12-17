@@ -1,17 +1,8 @@
 import os
 import socket
-from datetime import datetime
-from pathlib import Path
 
 import pytest
-
-from twice.config import HandlerConfig
-from twice.runner import run_clean, run_schedule
-from twice.schedules import enumerate_schedules
-
-BENCH = Path(__file__).parent.parent / "bench"
-CLOCK_START = datetime.fromisoformat("2026-12-17T08:00:00+05:30")
-REQUEST = '{"request_id": "r-1001", "depot_id": "d-1", "quantity": 40}'
+from runs import CLOCK_START, clean, run
 
 PUT_LOG_ITEM = """
 import boto3
@@ -20,67 +11,6 @@ client = boto3.client("dynamodb")
 def put(key):
     client.put_item(TableName="Log", Item={"id": {"S": key}})
 """
-
-CREATE_LOG_TABLE = """
-import boto3
-
-def create_resources():
-    boto3.client("dynamodb").create_table(
-        TableName="Log",
-        KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
-        AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
-        BillingMode="PAY_PER_REQUEST",
-    )
-"""
-
-
-@pytest.fixture
-def project(tmp_path, restore_process):
-    """Build the config of a handler whose source is given as text."""
-
-    def write(source, **settings):
-        (tmp_path / "app.py").write_text(source, encoding="utf-8")
-        (tmp_path / "setup_aws.py").write_text(CREATE_LOG_TABLE, encoding="utf-8")
-        return HandlerConfig(
-            name="app",
-            entry_file=tmp_path / "app.py",
-            entry_function="handler",
-            setup_file=tmp_path / "setup_aws.py",
-            setup_function="create_resources",
-            bodies=settings.pop("bodies", [REQUEST]),
-            root=tmp_path,
-            **settings,
-        )
-
-    return write
-
-
-@pytest.fixture
-def blanket_dispatch(restore_process):
-    return HandlerConfig(
-        name="tw01_blanket_dispatch",
-        entry_file=BENCH / "handlers" / "tw01_blanket_dispatch.py",
-        entry_function="handler",
-        setup_file=BENCH / "setup_depot.py",
-        setup_function="create_resources",
-        bodies=[REQUEST],
-        root=BENCH,
-    )
-
-
-def run(cfg, kind, env="warm", call=None):
-    """Run the one enumerated schedule with this kind, environment and call."""
-    suffix = f"-k{call}" if call else ""
-    [schedule] = [
-        schedule
-        for schedule in enumerate_schedules(cfg, clean_call_count=call or 0)
-        if schedule.id == f"{cfg.name}-{kind}-{env}{suffix}"
-    ]
-    return run_schedule(schedule, cfg, CLOCK_START)
-
-
-def clean(cfg):
-    return run_clean(cfg, CLOCK_START, f"{cfg.name}-clean-a")
 
 
 def blankets_left(result):

@@ -3,6 +3,7 @@
 import json
 import tomllib
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 
 REQUIRED_KEYS = {"entry", "setup", "messages"}
@@ -16,6 +17,14 @@ OPTIONAL_KEYS = {
     "markers",
     "python_env",
 }
+
+
+class Contract(Enum):
+    """How often an effect may happen, as written under [contracts]."""
+
+    EXACTLY_ONCE = "exactly-once"
+    MUST_HAPPEN = "must-happen"
+    MAY_DUPLICATE = "may-duplicate"
 
 
 class ConfigError(Exception):
@@ -76,7 +85,18 @@ def load_config(path: Path) -> TwiceConfig:
         name: _load_handler(name, table, root)
         for name, table in document.get("handler", {}).items()
     }
-    return TwiceConfig(handlers, document.get("contracts", {}), root)
+    contracts = document.get("contracts", {})
+    _check_contracts(contracts)
+    return TwiceConfig(handlers, contracts, root)
+
+
+def _check_contracts(contracts: dict[str, str]) -> None:
+    allowed = [contract.value for contract in Contract]
+    for resource, contract in contracts.items():
+        if contract not in allowed:
+            raise ConfigError(
+                f"contracts: {resource} is {contract!r}; use {', '.join(allowed)}"
+            )
 
 
 def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:

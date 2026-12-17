@@ -311,6 +311,30 @@ def test_own_request_token_is_unmodeled(stock, project):
     assert "ClientRequestToken" not in without_token.calls[0].params
 
 
+def test_unprocessed_batch_items_are_kept(stock, project, monkeypatch):
+    """DynamoDB may refuse part of a batch without an error, unlike moto."""
+    original = BaseClient._make_api_call
+
+    def refuse_second_item(client, operation, params):
+        refused = {"PutRequest": {"Item": {"id": {"S": "b"}}}}
+        response = original(client, operation, params)
+        return response | {"UnprocessedItems": {"Stock": [refused]}}
+
+    monkeypatch.setattr(BaseClient, "_make_api_call", refuse_second_item)
+    recorder, _ = project.run("""
+import boto3
+
+def handler(event, context):
+    puts = [{"PutRequest": {"Item": {"id": {"S": key}}}} for key in "ab"]
+    response = boto3.client("dynamodb").batch_write_item(RequestItems={"Stock": puts})
+    response["UnprocessedItems"].clear()
+""")
+
+    assert recorder.calls[0].unprocessed_items == {
+        "Stock": [{"PutRequest": {"Item": {"id": {"S": "b"}}}}]
+    }
+
+
 def test_crash_flag_set_when_handler_swallows_it(stock, project):
     source = """
 import boto3

@@ -10,7 +10,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
@@ -25,7 +25,10 @@ NOT_PROJECT_FOLDERS = {".venv", "envs", "site-packages"}
 
 @dataclass
 class CallRecord:
-    """One AWS call. `index` counts from 1 within its invocation."""
+    """One AWS call. `index` counts from 1 within its invocation.
+
+    `unprocessed_items` holds the part of a BatchWriteItem that DynamoDB refused.
+    """
 
     invocation: str
     index: int
@@ -37,6 +40,7 @@ class CallRecord:
     via_powertools: bool
     applied: bool = False
     error: str | None = None
+    unprocessed_items: dict = field(default_factory=dict)
 
 
 class Gate(Protocol):
@@ -139,6 +143,8 @@ class Recorder:
             record.error = _error_code(raised)
         else:
             record.applied = True
+            refused = response.get("UnprocessedItems") or {}
+            record.unprocessed_items = _copy_containers(refused)
 
         if dies_after_this_call:
             self._crash(record)

@@ -124,3 +124,15 @@ def test_message_bodies_are_read_as_utf8(write_config):
     path = write_config(messages=["₹499"])
 
     assert load_config(path).handlers["orders"].bodies == ["₹499"]
+
+
+def test_load_config_rejects_unknown_contract(write_config):
+    path = write_config(
+        extra_tables='[contracts]\n"dynamodb:AuditLog" = "must-hapen"'
+    )
+
+    with pytest.raises(
+        ConfigError,
+        match="dynamodb:AuditLog.*must-hapen.*exactly-once, must-happen, may-duplicate",
+    ):
+        load_config(path)

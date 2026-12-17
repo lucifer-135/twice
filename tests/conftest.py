@@ -5,9 +5,23 @@ from pathlib import Path
 import pytest
 from moto import mock_aws
 
+from twice.config import HandlerConfig
 from twice.loader import load_handler
 
 BENCH = Path(__file__).parent.parent / "bench"
+REQUEST = '{"request_id": "r-1001", "depot_id": "d-1", "quantity": 40}'
+
+CREATE_LOG_TABLE = """
+import boto3
+
+def create_resources():
+    boto3.client("dynamodb").create_table(
+        TableName="Log",
+        KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -48,3 +62,44 @@ def load_bench_handler(depot):
         )
 
     return load
+
+
+@pytest.fixture
+def project(tmp_path, restore_process):
+    """Build the config of a handler whose source is given as text."""
+
+    def write(source, **settings):
+        (tmp_path / "app.py").write_text(source, encoding="utf-8")
+        (tmp_path / "setup_aws.py").write_text(CREATE_LOG_TABLE, encoding="utf-8")
+        defaults = {"setup_file": tmp_path / "setup_aws.py", "bodies": [REQUEST]}
+        return HandlerConfig(
+            name="app",
+            entry_file=tmp_path / "app.py",
+            entry_function="handler",
+            setup_function="create_resources",
+            root=tmp_path,
+            **(defaults | settings),
+        )
+
+    return write
+
+
+@pytest.fixture
+def bench_config(restore_process):
+    def build(name):
+        return HandlerConfig(
+            name=name,
+            entry_file=BENCH / "handlers" / f"{name}.py",
+            entry_function="handler",
+            setup_file=BENCH / "setup_depot.py",
+            setup_function="create_resources",
+            bodies=[REQUEST],
+            root=BENCH,
+        )
+
+    return build
+
+
+@pytest.fixture
+def blanket_dispatch(bench_config):
+    return bench_config("tw01_blanket_dispatch")
