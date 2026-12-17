@@ -1,7 +1,4 @@
-"""The blanket app's message handler, app/worker/claims.py.
-
-The builder writes that file by hand. Until it exists, these tests are skipped.
-"""
+"""The blanket app's message handler, app/worker/claims.py."""
 
 import json
 from pathlib import Path
@@ -18,10 +15,6 @@ APP = Path(__file__).parent.parent / "app"
 CLAIMS = APP / "worker" / "claims.py"
 DRIVE = "abcdefghij"
 OTHER_DRIVE = "zyxwvutsrq"
-
-needs_claims = pytest.mark.skipif(
-    not CLAIMS.exists(), reason="the builder has not written app/worker/claims.py yet"
-)
 
 
 @pytest.fixture
@@ -156,7 +149,6 @@ def test_twice_gets_the_messages_that_the_api_sends():
 # Claims
 
 
-@needs_claims
 def test_claim_takes_blankets_once(handle):
     handle(claim())
     handle(claim())
@@ -165,7 +157,6 @@ def test_claim_takes_blankets_once(handle):
     assert list_requests() == {"r-1": "claimed"}
 
 
-@needs_claims
 def test_claim_is_stored_with_everything_the_page_shows(handle):
     handle(claim())
 
@@ -174,7 +165,6 @@ def test_claim_is_stored_with_everything_the_page_shows(handle):
     assert stored == sent | {"status": "claimed"}
 
 
-@needs_claims
 def test_same_request_in_two_messages_counts_once(handle):
     """The browser sends a request again after a lost connection."""
     handle(claim(), message_id="m1")
@@ -184,7 +174,6 @@ def test_same_request_in_two_messages_counts_once(handle):
     assert list_requests() == {"r-1": "claimed"}
 
 
-@needs_claims
 def test_claim_is_refused_when_stock_is_short(handle):
     handle(claim("depot-3", request_id="r-1"))
     handle(claim("depot-3", request_id="r-2"))
@@ -193,7 +182,6 @@ def test_claim_is_refused_when_stock_is_short(handle):
     assert list_requests() == {"r-1": "claimed", "r-2": "refused"}
 
 
-@needs_claims
 def test_transaction_conflict_is_tried_again(handle, on_aws_call):
     on_aws_call(cancel_transactions(1))
 
@@ -203,7 +191,6 @@ def test_transaction_conflict_is_tried_again(handle, on_aws_call):
     assert list_requests() == {"r-1": "claimed"}
 
 
-@needs_claims
 def test_transaction_conflict_is_raised_after_three_tries(handle, on_aws_call):
     """SQS then brings the message back, and nobody is told a wrong answer."""
     on_aws_call(cancel_transactions(3))
@@ -215,7 +202,6 @@ def test_transaction_conflict_is_raised_after_three_tries(handle, on_aws_call):
     assert list_requests() == {}
 
 
-@needs_claims
 def test_unknown_drive_creates_no_stock(handle):
     before = count_stock()
 
@@ -227,7 +213,6 @@ def test_unknown_drive_creates_no_stock(handle):
 # Cancels
 
 
-@needs_claims
 def test_cancel_returns_blankets_once(handle):
     handle(claim())
     handle(cancel())
@@ -237,7 +222,6 @@ def test_cancel_returns_blankets_once(handle):
     assert list_requests() == {"r-1": "cancelled"}
 
 
-@needs_claims
 def test_cancel_before_claim_blocks_the_claim(handle):
     """A standard queue does not keep the order of its messages."""
     handle(cancel())
@@ -247,7 +231,6 @@ def test_cancel_before_claim_blocks_the_claim(handle):
     assert list_requests() == {"r-1": "cancelled"}
 
 
-@needs_claims
 def test_cancel_that_races_a_claim_reads_again(handle, on_aws_call):
     """The claim lands right after the cancel has read that there is none."""
     reads = []
@@ -268,7 +251,6 @@ def test_cancel_that_races_a_claim_reads_again(handle, on_aws_call):
     assert list_requests() == {"r-1": "cancelled"}
 
 
-@needs_claims
 def test_cancel_of_a_refused_claim_returns_nothing(handle):
     handle(claim("depot-3", request_id="r-1"))
     handle(claim("depot-3", request_id="r-2"))
@@ -279,7 +261,6 @@ def test_cancel_of_a_refused_claim_returns_nothing(handle):
     assert list_requests() == {"r-1": "claimed", "r-2": "refused"}
 
 
-@needs_claims
 def test_cancel_conflict_is_tried_again(handle, on_aws_call):
     handle(claim())
     on_aws_call(cancel_transactions(1))
@@ -290,7 +271,6 @@ def test_cancel_conflict_is_tried_again(handle, on_aws_call):
     assert list_requests() == {"r-1": "cancelled"}
 
 
-@needs_claims
 def test_cancel_uses_the_stored_depot(handle):
     """A cancel may never say what it gives back."""
     handle(claim("depot-1"))
@@ -301,7 +281,6 @@ def test_cancel_uses_the_stored_depot(handle):
     assert blankets_in("depot-2") == 80
 
 
-@needs_claims
 def test_cancel_after_expiry_creates_no_stock(handle):
     handle(claim("depot-1"))
     key = {"drive_id": DRIVE, "depot_id": "depot-1"}
