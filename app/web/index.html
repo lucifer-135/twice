@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="description" content="See how many blankets each depot holds, and claim 40 for a shelter.">
+    <title>Blankets for tonight</title>
+    <!-- Without this the browser asks for a favicon.ico that does not exist. -->
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <header class="top">
+      <h1 data-text="title">Blankets for tonight</h1>
+      <button type="button" id="language" lang="hi">हिन्दी</button>
+    </header>
+    <noscript><p>This page needs JavaScript.</p></noscript>
+    <p id="news" class="news" role="status"></p>
+    <p id="live" class="unseen" role="status"></p>
+    <main id="main"></main>
+    <footer>
+      <p>
+        <a href="/app-report/index.html" data-text="report">How this count stays right</a>
+      </p>
+      <p data-text="example">Example data. Not affiliated with or endorsed by Amazon Web Services.</p>
+    </footer>
+    <script src="strings.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
