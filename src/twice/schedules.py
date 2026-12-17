@@ -1,0 +1,134 @@
+"""Lists the deliveries and failures that a handler must survive."""
+
+import json
+from dataclasses import asdict, dataclass, field
+
+from twice.config import HandlerConfig
+from twice.faults import FaultKind
+
+ENVIRONMENTS = ("warm", "cold")
+CALL_FAULTS = (
+    FaultKind.CRASH_BEFORE,
+    FaultKind.CRASH_AFTER,
+    FaultKind.ERROR,
+    FaultKind.ERROR_AFTER_APPLY,
+    FaultKind.TIMEOUT_AFTER,
+)
+
+
+@dataclass(frozen=True)
+class MessageSpec:
+    """A message of a schedule. `body_index` picks one of the sample messages."""
+
+    ref: str
+    body_index: int
+    message_id: str
+
+
+@dataclass(frozen=True)
+class Step:
+    """One planned event: `deliver` a batch, or a `fault` in an invocation.
+
+    A delivery with `after` set to "visibility_timeout" starts once that timeout
+    has passed. Without a `receive_count`, the queue counts by itself.
+    """
+
+    op: str
+    invocation: str
+    batch: list[str] = field(default_factory=list)
+    kind: FaultKind | None = None
+    call: int | None = None
+    after: str | None = None
+    receive_count: int | None = None
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """One experiment on a handler.
+
+    A redelivery after a fault is not a step, because the queue causes it: the
+    runner delivers again until every message is deleted or dead-lettered.
+    """
+
+    id: str
+    handler: str
+    kind: str
+    env: str
+    messages: list[MessageSpec]
+    steps: list[Step]
+    interleaving: list[str] | None = None
+
+
+def to_json(schedule: Schedule) -> str:
+    return json.dumps(asdict(schedule), indent=2)
+
+
+def from_json(text: str) -> Schedule:
+    document = json.loads(text)
+    document["messages"] = [MessageSpec(**spec) for spec in document["messages"]]
+    document["steps"] = [_step_from_json(step) for step in document["steps"]]
+    return Schedule(**document)
+
+
+def _step_from_json(step: dict) -> Step:
+    kind = FaultKind(step["kind"]) if step["kind"] else None
+    return Step(**{**step, "kind": kind})
+
+
+def enumerate_schedules(cfg: HandlerConfig, clean_call_count: int) -> list[Schedule]:
+    """List every schedule with one duplicate or one fault, warm and cold.
+
+    `clean_call_count` is the number of AWS calls that the handler makes for the
+    first batch when nothing goes wrong.
+    """
+    schedules = []
+    for env in ENVIRONMENTS:
+        schedules.append(_duplicate(cfg, env))
+        for call in range(1, clean_call_count + 1):
+            for kind in CALL_FAULTS:
+                schedules.append(_single_fault(cfg, env, kind, call))
+        schedules.append(_single_fault(cfg, env, FaultKind.CRASH_AT_END))
+    return schedules
+
+
+def _duplicate(cfg: HandlerConfig, env: str) -> Schedule:
+    messages = _first_batch(cfg)
+    batch = [message.ref for message in messages]
+    return Schedule(
+        id=f"{cfg.name}-duplicate-{env}",
+        handler=cfg.name,
+        kind="duplicate",
+        env=env,
+        messages=messages,
+        steps=[
+            Step("deliver", "i1", batch),
+            # SQS can deliver a message again although it was handled, so this is
+            # a second first receive and not a retry.
+            Step("deliver", "i2", batch, after="visibility_timeout", receive_count=1),
+        ],
+    )
+
+
+def _single_fault(
+    cfg: HandlerConfig, env: str, kind: FaultKind, call: int | None = None
+) -> Schedule:
+    messages = _first_batch(cfg)
+    call_suffix = f"-k{call}" if call else ""
+    return Schedule(
+        id=f"{cfg.name}-{kind}-{env}{call_suffix}",
+        handler=cfg.name,
+        kind=kind.value,
+        env=env,
+        messages=messages,
+        steps=[
+            Step("deliver", "i1", [message.ref for message in messages]),
+            Step("fault", "i1", kind=kind, call=call),
+        ],
+    )
+
+
+def _first_batch(cfg: HandlerConfig) -> list[MessageSpec]:
+    return [
+        MessageSpec(ref=f"m{number}", body_index=number - 1, message_id=f"m{number}-a")
+        for number in range(1, cfg.batch_size + 1)
+    ]
