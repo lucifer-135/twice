@@ -11,8 +11,10 @@ import pytest
 import yaml
 
 from twice.cfn_yaml import load_template
+from twice.config import load_config
 from twice.config_rules import ConfigRuleError, check_rules
 from twice.powertools import read_powertools_settings
+from twice.sarif import write_sarif
 from twice.schedules import BASELINES
 
 FOUND = 1
@@ -37,7 +39,9 @@ def main(argv: list[str] | None = None) -> int:
         return CANNOT_JUDGE
     if arguments.command == "confirm":
         return _confirm(arguments)
-    return _scan(arguments.config, arguments.out, arguments.handlers)
+    return _scan(
+        arguments.config, arguments.out, arguments.handlers, arguments.sarif
+    )
 
 
 def _parse(argv: list[str] | None) -> argparse.Namespace:
@@ -57,6 +61,12 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     )
     scan.add_argument(
         "handlers", nargs="*", metavar="HANDLER", help="default: every handler"
+    )
+    scan.add_argument(
+        "--sarif",
+        type=Path,
+        metavar="PATH",
+        help="also write the findings as SARIF, for GitHub code scanning",
     )
     confirm = commands.add_parser(
         "confirm",
@@ -152,7 +162,9 @@ def _handler_file(template: dict, function_id: str, folder: Path) -> Path:
     return folder / str(properties.get("CodeUri", ".")) / f"{module.replace('.', '/')}.py"
 
 
-def _scan(config: Path, out: Path, handlers: list[str]) -> int:
+def _scan(
+    config: Path, out: Path, handlers: list[str], sarif: Path | None = None
+) -> int:
     targets = [f"{config}::{handler}" for handler in handlers] or [str(config)]
     options = ["--twice", "--twice-config", str(config), "--twice-out", str(out)]
     # The plugin prints one line for each bug instead of one for each schedule. The
@@ -163,6 +175,9 @@ def _scan(config: Path, out: Path, handlers: list[str]) -> int:
     if exit_code not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
         return CANNOT_JUDGE
     print(f"Report: {out / 'index.html'}")
+    if sarif:
+        write_sarif(out, load_config(config), sarif)
+        print(f"SARIF: {sarif}")
     if json.loads((out / "unmodeled.json").read_text(encoding="utf-8")):
         return CANNOT_JUDGE
     return int(exit_code)

@@ -5,3 +5,4 @@ twice-app-report/
 build/
 envs/
 .aws-sam/
+twice.sarif
