@@ -6,7 +6,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache, partial
 
 import botocore.session
@@ -101,6 +101,20 @@ def run_schedule(
         run.execute()
         result = run.result(take_snapshot(), blocked_targets)
         return replace(result, initial_snapshot=initial_snapshot)
+
+
+def run_in_place(schedule: Schedule, cfg: HandlerConfig) -> RunResult:
+    """Run a schedule in the simulated AWS that a caller has set up already."""
+    blocked_targets: list[str] = []
+    with (
+        lambda_environment() as region,
+        _shared_service_models(),
+        VirtualClock(datetime.now(UTC)) as clock,
+        _blocked_network(blocked_targets),
+    ):
+        run = _Run(schedule, cfg, clock, region)
+        run.execute()
+        return run.result(take_snapshot(), blocked_targets)
 
 
 class _Run:

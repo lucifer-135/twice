@@ -1,15 +1,65 @@
 """Turns every schedule of every handler into a pytest item."""
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from twice.config import ConfigError, HandlerConfig, load_config
 from twice.scan import HandlerFails, HandlerScan, Scan, ScheduleFailure
-from twice.schedules import Schedule
+from twice.schedules import TWO_MESSAGES, Schedule
 
 SCAN = pytest.StashKey[Scan]()
+HANDLERS = pytest.StashKey[dict[str, HandlerScan]]()
+VIOLATED = pytest.StashKey[bool]()
+
+
+def handler_scan(
+    config: pytest.Config, cfg: HandlerConfig, contracts: dict[str, str]
+) -> HandlerScan:
+    """Return the one scan of a handler, which twice.toml and marked tests share."""
+    scans = config.stash.setdefault(HANDLERS, {})
+    if cfg.name not in scans:
+        scans[cfg.name] = HandlerScan(cfg, contracts, config.stash[SCAN])
+    return scans[cfg.name]
+
+
+@dataclass(frozen=True)
+class MarkedRun:
+    """One schedule that a marked test runs under."""
+
+    scan: HandlerScan
+    cfg: HandlerConfig
+    schedule: Schedule
+
+
+def list_marked_runs(
+    config: pytest.Config, config_path: Path, handler: str
+) -> list[MarkedRun]:
+    try:
+        settings = load_config(config_path)
+        if handler not in settings.handlers:
+            raise ConfigError(f"{config_path.name} has no handler {handler!r}")
+        cfg = settings.handlers[handler]
+        scan = handler_scan(config, cfg, settings.contracts)
+        schedules = scan.list_schedules()
+    except (ConfigError, HandlerFails, OSError, ValueError) as error:
+        raise pytest.Collector.CollectError(str(error)) from error
+    # The test knows its own message only, so a second request would always break it.
+    return [
+        MarkedRun(scan, cfg, schedule)
+        for schedule in schedules
+        if schedule.kind != TWO_MESSAGES
+    ]
+
+
+def has_violation(run: MarkedRun) -> bool:
+    try:
+        run.scan.run(run.schedule)
+    except ScheduleFailure:
+        return True
+    return False
 
 
 class TwiceFile(pytest.File):
@@ -38,9 +88,7 @@ class TwiceHandler(pytest.Collector):
         self, *, handler_config: HandlerConfig, contracts: dict[str, str], **kwargs
     ) -> None:
         super().__init__(**kwargs)
-        self.handler_scan = HandlerScan(
-            handler_config, contracts, self.config.stash[SCAN]
-        )
+        self.handler_scan = handler_scan(self.config, handler_config, contracts)
 
     def collect(self) -> Iterator["TwiceItem"]:
         try:

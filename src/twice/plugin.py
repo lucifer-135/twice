@@ -5,8 +5,14 @@ Twice imports boto3 and moto, so it is only imported when --twice is given.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from twice.collector import MarkedRun
+
+MARKED_RUN = "_twice_marked_run"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -31,6 +37,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        "twice(handler): under --twice, run the test once for every schedule of this "
+        "handler of twice.toml",
+    )
     if not config.option.twice:
         return
     from twice.collector import SCAN
@@ -53,6 +64,65 @@ def pytest_collect_file(
     from twice.collector import TwiceFile
 
     return TwiceFile.from_parent(parent, path=file_path)
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    marker = metafunc.definition.get_closest_marker("twice")
+    if marker is None or not metafunc.config.option.twice:
+        return
+    from twice.collector import list_marked_runs
+
+    config_path = _absolute(metafunc.config, metafunc.config.option.twice_config)
+    runs = list_marked_runs(metafunc.config, config_path, marker.kwargs["handler"])
+    metafunc.fixturenames.append(MARKED_RUN)
+    metafunc.parametrize(MARKED_RUN, runs, ids=[run.schedule.id for run in runs])
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Judge the schedule before a fixture of the test starts a simulated AWS."""
+    run = _marked_run(item)
+    if run:
+        from twice.collector import VIOLATED, has_violation
+
+        item.stash[VIOLATED] = has_violation(run)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> object:
+    run = _marked_run(pyfuncitem)
+    if not run:
+        return (yield)
+    from twice.collector import VIOLATED
+    from twice.marked import MarkedTestError, ScheduleProxy, replaced_entry
+
+    proxy = ScheduleProxy(run.cfg, run.schedule)
+    name = pyfuncitem.originalname
+    try:
+        with replaced_entry(run.cfg, proxy):
+            result = yield
+    except MarkedTestError:
+        raise
+    except (Exception, pytest.fail.Exception):
+        if pyfuncitem.stash[VIOLATED]:
+            raise
+        pyfuncitem.warn(
+            pytest.PytestWarning(
+                f"test {name} failed under schedule {run.schedule.id} without a "
+                "contract violation"
+            )
+        )
+        return True
+    if not proxy.was_called:
+        pyfuncitem.warn(
+            pytest.PytestWarning(f"test {name} never called the handler {run.cfg.name}")
+        )
+    return result
+
+
+def _marked_run(item: pytest.Item) -> "MarkedRun | None":
+    callspec = getattr(item, "callspec", None)
+    return callspec.params.get(MARKED_RUN) if callspec else None
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:

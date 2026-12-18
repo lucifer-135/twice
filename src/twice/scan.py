@@ -252,9 +252,16 @@ class HandlerScan:
         self._contracts = contracts
         self._scan = scan
         self._conflict_reference: Reference | None = None
+        self._schedules: list[Schedule] | None = None
+        self._failures: dict[str, ScheduleFailure | None] = {}
 
     def list_schedules(self) -> list[Schedule]:
         """Run the handler with nothing going wrong, and list what it must survive."""
+        if self._schedules is None:
+            self._schedules = self._plan()
+        return self._schedules
+
+    def _plan(self) -> list[Schedule]:
         self._reference = self._run_clean()
         single_call_count = self._count_calls_of_one_message()
         schedules = enumerate_schedules(
@@ -366,7 +373,22 @@ class HandlerScan:
         )
 
     def run(self, schedule: Schedule) -> None:
-        """Run and judge one schedule, and raise ScheduleFailure for a finding."""
+        """Run and judge one schedule, and raise ScheduleFailure for a finding.
+
+        A marked test can need the verdict of a schedule that has run already. It gets
+        the same one, because a second run would count the finding twice.
+        """
+        if schedule.id not in self._failures:
+            try:
+                self._run_once(schedule)
+                self._failures[schedule.id] = None
+            except ScheduleFailure as failure:
+                self._failures[schedule.id] = failure
+        failure = self._failures[schedule.id]
+        if failure:
+            raise failure
+
+    def _run_once(self, schedule: Schedule) -> None:
         reference = self._reference_for(schedule)
         if reference.unmodeled:
             self._fail_as_unmodeled(schedule, reference.unmodeled)
