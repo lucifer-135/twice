@@ -92,8 +92,8 @@ def test_session_writes_schedules_and_outcomes(scan_bench, pytester):
     schedules = {path.stem for path in (report / "schedules").iterdir()}
     outcomes = {path.stem for path in (report / "outcomes").iterdir()}
     # 2 clean runs and 2 races, then warm and cold: 5 faults at the only call, 1
-    # crash at the end and 1 duplicate.
-    assert len(schedules) == 2 + 2 + 2 * 7
+    # crash at the end and 1 duplicate; then 2 producer retries.
+    assert len(schedules) == 2 + 2 + 2 * 7 + 2
     assert outcomes == schedules
     clean = outcome(pytester, "tw01_blanket_dispatch-clean-a")
     crashed = outcome(pytester, "tw01_blanket_dispatch-crash_after-warm-k1")
@@ -114,7 +114,7 @@ def test_faults_cover_the_calls_of_the_first_message_only(pytester, restore_proc
 
     result = pytester.runpytest("--twice")
 
-    result.assert_outcomes(passed=2 + 2 * 7)
+    result.assert_outcomes(passed=2 + 2 * 7 + 2)
 
 
 def test_findings_name_the_schedule_and_the_violation(scan_bench, pytester):

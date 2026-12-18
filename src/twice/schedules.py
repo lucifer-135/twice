@@ -15,6 +15,8 @@ BASELINES = (NAIVE, INVOCATION)
 PARTIAL_BATCH = "partial_batch"
 CONCURRENT = "concurrent"
 TWO_MESSAGES = "conflict"
+# The sender sends the same request again, and SQS gives it a new messageId.
+PRODUCER_RETRY = "producer_retry"
 CALL_FAULTS = (
     FaultKind.CRASH_BEFORE,
     FaultKind.CRASH_AFTER,
@@ -134,6 +136,10 @@ def enumerate_schedules(
     schedules += [
         _concurrent(cfg, order, number) for number, order in enumerate(orders, start=1)
     ]
+    if clean_call_count:
+        # A handler without AWS calls has no effect that a retry could repeat.
+        schedules.append(_producer_retry(cfg, "warm"))
+        schedules.append(_producer_retry(cfg, "cold", orders[0] if orders else None))
     return schedules
 
 
@@ -279,6 +285,32 @@ def _concurrent(cfg: HandlerConfig, interleaving: list[str], number: int) -> Sch
             Step("deliver", "i2", first, receive_count=1),
         ],
         interleaving=interleaving,
+    )
+
+
+def _producer_retry(
+    cfg: HandlerConfig, env: str, interleaving: list[str] | None = None
+) -> Schedule:
+    """Send the first message again as a new message with the same body.
+
+    Warm: the retry arrives after the first message was handled. Cold: both run at
+    once, in the simplest order of their calls, each in an environment of its own.
+    One order is enough here, because two different messageIds never meet in one
+    key; races of the same request are what the concurrent schedules cover.
+    """
+    first, *others = _messages(cfg)
+    retry = MessageSpec(f"{first.ref}r", first.body_index, f"{first.message_id}-retry")
+    return Schedule(
+        id=f"{cfg.name}-{PRODUCER_RETRY}-{env}",
+        handler=cfg.name,
+        kind=PRODUCER_RETRY,
+        env=env,
+        messages=[first, retry, *others],
+        steps=[
+            Step("deliver", "i1", [first.ref]),
+            Step("deliver", "i2", [retry.ref]),
+        ],
+        interleaving=interleaving if env == "cold" else None,
     )
 
 

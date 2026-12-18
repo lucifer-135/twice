@@ -12,7 +12,7 @@ from twice.conflict import judge_conflict, run_serial
 from twice.oracle import Mask
 from twice.runner import run_schedule
 from twice.scan import HandlerFails, HandlerScan, Scan, ScheduleFailure
-from twice.schedules import TWO_MESSAGES
+from twice.schedules import PRODUCER_RETRY, TWO_MESSAGES
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "claims" / "twice.toml"
 OTHER_REQUEST = REQUEST.replace("r-1001", "r-1002")
@@ -216,7 +216,13 @@ def test_second_message_is_no_sample_message(on_depot):
     _, schedules = scan_handler(cfg)
 
     for schedule in schedules:
-        expected = [0, 1] if is_conflict(schedule) else [0]
+        if is_conflict(schedule):
+            expected = [0, 1]
+        elif schedule.kind == PRODUCER_RETRY:
+            # The retry sends the first sample message again, not the second one.
+            expected = [0, 0]
+        else:
+            expected = [0]
         assert [message.body_index for message in schedule.messages] == expected
 
 

@@ -63,7 +63,7 @@ def test_scan_prints_each_bug_once(scan, capsys):
     # which fail before the write.
     assert line == (
         "40 blankets taken out twice  TW01  tw01.py:14  "
-        "tw01-crash_after-warm-k1-v1  seen in 12 schedules"
+        "tw01-crash_after-warm-k1-v1  seen in 14 schedules"
     )
 
 

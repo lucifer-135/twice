@@ -2,7 +2,7 @@
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,6 +17,7 @@ from twice.classifier import (
 from twice.config import ConfigError, HandlerConfig
 from twice.conflict import judge_conflict, run_serial
 from twice.contracts import detect_idempotency_tables
+from twice.keyinfer import KeyInference, infer_business_key
 from twice.coverage import (
     CoverageStats,
     count_interleavings,
@@ -105,6 +106,8 @@ class Scan:
         self._risks: list[Finding] = []
         self._unmodeled: dict[str, list[str]] = {}
         self._planned: dict[str, PlannedScan] = {}
+        # Proposals only: Twice never applies an inferred key by itself.
+        self.business_keys: dict[str, KeyInference] = {}
 
     def add_handler(self, planned: PlannedScan) -> None:
         self._planned[planned.cfg.name] = planned
@@ -178,6 +181,10 @@ class Scan:
             shutil.rmtree(out_dir / name, ignore_errors=True)
         out_dir.mkdir(parents=True, exist_ok=True)
         write_redacted_json(out_dir / "unmodeled.json", self._unmodeled)
+        write_redacted_json(
+            out_dir / "business_keys.json",
+            {name: asdict(inference) for name, inference in self.business_keys.items()},
+        )
         write_report(
             findings,
             self.groups,
@@ -230,6 +237,9 @@ class Scan:
             )
         for handler, targets in self.unmodeled_handlers.items():
             yield f"{UNMODELED}: {', '.join(targets)}  {handler}"
+        retried = {g.lead.handler for g in self.groups if g.lead.tw_id == "TW05"}
+        for handler in sorted(retried & self.business_keys.keys()):
+            yield _key_advice(handler, self.business_keys[handler])
 
 
 class HandlerScan:
@@ -286,6 +296,8 @@ class HandlerScan:
             idempotency_tables=detect_idempotency_tables(first),
             unmodeled=unmodeled,
         )
+        if not unmodeled:
+            self._scan.business_keys[cfg.name] = infer_business_key(first, cfg.bodies)
         for schedule, run in zip(schedules, (first, second), strict=True):
             verdicts = [UNMODELED] if unmodeled else []
             self._record(schedule, run, reference, verdicts)
@@ -427,6 +439,18 @@ class HandlerScan:
             reference.idempotency_tables,
         )
         self._scan.add_outcome(schedule, outcome)
+
+
+def _key_advice(handler: str, inference: KeyInference) -> str:
+    if inference.chosen:
+        return (
+            f"{handler}: key the check on {inference.chosen}; for Powertools, "
+            f'event_key_jmespath="{inference.jmespath}" (inferred, check it first)'
+        )
+    return (
+        f"{handler}: Twice could not tell which field names the request "
+        f"({inference.abstained_reason}); set event_key_jmespath to that field"
+    )
 
 
 def find_problem_with_folder(out_dir: Path) -> str | None:

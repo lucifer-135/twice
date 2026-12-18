@@ -139,9 +139,13 @@ def test_generated_test_is_python_whatever_the_names_hold(tmp_path):
 def test_risk_finding_has_no_regression_test(scan, pytester):
     folder = scan({"tw05": bench_source("tw05_messageid_dedup")})
 
-    [finding] = read_json(pytester.path, "twice-report", "findings.json")
-    assert finding["verdict"] == "RISK"
-    assert not folder.exists() or list(folder.iterdir()) == []
+    findings = read_json(pytester.path, "twice-report", "findings.json")
+    [risk] = [finding for finding in findings if finding["verdict"] == "RISK"]
+    # The producer retry proves the bug, and only that schedule gets a test.
+    names = [path.name for path in folder.iterdir()]
+    assert names
+    assert not any(risk["schedule_id"] in name for name in names)
+    assert all("producer_retry" in name for name in names if name.endswith(".json"))
 
 
 def test_replay_refuses_a_handler_that_it_cannot_judge(scan, pytester):

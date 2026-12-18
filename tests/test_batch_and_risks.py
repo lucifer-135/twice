@@ -143,12 +143,12 @@ def test_tw02_from_timeout_after_call_1(scan_case):
     assert group["lead"] == f"{case}-crash_after-warm-k2-v1"
 
 
-def test_tw05_message_id_as_key_is_a_risk(scan_case, capsys):
+def test_tw05_message_id_as_key_is_a_risk_and_a_retry_proves_it(scan_case, capsys):
     result = scan_case("tw05_messageid_dedup")
 
-    [finding] = result.findings
+    [finding] = [one for one in result.findings if one["verdict"] == "RISK"]
     assert finding["id"] == "tw05_messageid_dedup-clean-a-v1"
-    assert (finding["verdict"], finding["tw_id"]) == ("RISK", "TW05")
+    assert finding["tw_id"] == "TW05"
     assert finding["resource"] == "dynamodb:Dedup"
     assert finding["sentence"] == (
         "Deduplicates on the SQS messageId; "
@@ -156,8 +156,11 @@ def test_tw05_message_id_as_key_is_a_risk(scan_case, capsys):
     )
     source = bench_source("tw05_messageid_dedup").splitlines()
     assert "transact_write_items" in source[finding["line"] - 1]
-    # No schedule broke a contract, so a build must not fail on it.
-    assert result.exit_code == 0
+    # Every redelivery passes; only the same request with a new messageId doubles.
+    proven = [one for one in result.findings if one["verdict"] == "DUPLICATED"]
+    assert {one["tw_id"] for one in proven} == {"TW05"}
+    assert all("producer_retry" in one["schedule_id"] for one in proven)
+    assert result.exit_code == 1
     assert "TW05" in capsys.readouterr().out
 
 

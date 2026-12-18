@@ -20,7 +20,7 @@ from twice.faults import FaultKind
 from twice.oracle import CONFLICT, DUPLICATED, LOST, Violation
 from twice.recorder import CallRecord
 from twice.runner import RunResult
-from twice.schedules import CONCURRENT, PARTIAL_BATCH, Schedule
+from twice.schedules import CONCURRENT, PARTIAL_BATCH, PRODUCER_RETRY, Schedule
 from twice.sqs_model import parse_batch_response
 
 RISK = "RISK"
@@ -30,6 +30,8 @@ STORES = ("dynamodb", "s3")
 # The more specific mechanism comes first.
 PRECEDENCE = [
     "TW10",
+    # Only a producer retry can show it, and that schedule shows nothing else.
+    "TW05",
     "TW07a",
     "TW07b",
     "TW08",
@@ -38,7 +40,6 @@ PRECEDENCE = [
     "TW04",
     "TW06",
     "TW02",
-    "TW05",
     "TW01",
 ]
 
@@ -252,12 +253,27 @@ def _is_conflict(evidence: Evidence) -> bool:
     return evidence.violation.verdict == CONFLICT
 
 
-# TW05 is missing here, because message_id_risks finds it without a violation.
+def _is_new_message_id(evidence: Evidence) -> bool:
+    """TW05 proven: the same request ran twice because it came with a new messageId.
+
+    Without such a schedule, message_id_risks still reports TW05 as a RISK.
+    """
+    if (
+        evidence.schedule.kind != PRODUCER_RETRY
+        or evidence.violation.verdict != DUPLICATED
+    ):
+        return False
+    # A handler with no check at all doubles here too, but that is TW01.
+    message_ids = [message.message_id for message in evidence.schedule.messages]
+    return bool(message_id_keys(evidence.faulted, message_ids))
+
+
 RULES: dict[str, Callable[[Evidence], bool]] = {
     "TW01": _is_repeated_effect,
     "TW02": _is_marked_before_effect,
     "TW03": _is_read_then_write_race,
     "TW04": _is_warm_state,
+    "TW05": _is_new_message_id,
     "TW06": _is_sent_before_marker,
     "TW07a": _is_batch_replayed,
     "TW07b": _is_failure_unreported,
