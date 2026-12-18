@@ -5,7 +5,7 @@ description = "Finds messages that an SQS-triggered Lambda handler applies twice
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Shivansh Gautam" }]
 dependencies = [
     "boto3>=1.45.2,<2",

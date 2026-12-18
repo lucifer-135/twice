@@ -65,8 +65,8 @@ HAZARDS = {
         "The message ID stands for the request",
         "The handler recognises a repeat by the ID that SQS gave the message. When the "
         "sender tries again, the same request arrives in a message with a new ID, and "
-        "the handler takes it for a new request. Twice reports this as a risk, because "
-        "no repeat of one message can show it.",
+        "the handler takes it for a new request. No repeat of one message can show "
+        "this, so Twice also sends the same body again with a new ID.",
         "Recognise a repeat by an ID that the sender made and keeps when it tries "
         "again.",
         fixed_file="bench/handlers/tw05_business_key_fixed.py",
