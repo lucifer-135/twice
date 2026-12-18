@@ -55,6 +55,25 @@ Then run `uv run twice scan`. Every effect has to happen exactly once unless `[c
 
 `twice confirm FINDING` repeats a finding on real AWS, in a stack that it deletes afterwards. It can cost money. So far it has only been tested against a simulated AWS.
 
+### More commands
+
+- `twice config --template template.yaml --function Worker` compares the settings of the queue and the function in a SAM template with the handler. For example, it finds a Powertools record that expires while SQS can still deliver the message again. It runs nothing and deploys nothing.
+- `twice fix FINDING` changes a copy of the handler, runs every schedule on the copy and prints the number of findings before and after. Your own files stay as they are. It has templates for TW03 and TW07b only.
+- `twice scan --sarif twice.sarif` also writes the findings for GitHub code scanning. [.github/workflows/twice.yml](.github/workflows/twice.yml) is an example.
+
+### Use the tests you have
+
+```python
+@pytest.mark.twice(handler="dispatch")
+@mock_aws
+def test_dispatch():
+    create_tables()
+    handler(EVENT, None)
+    assert blankets_left() == 40
+```
+
+`pytest --twice` runs this test once for every schedule of the handler. The call to `handler` then runs the whole schedule, with its crash and its second delivery. If only the assertion fails and Twice sees no broken effect, you get a warning and not a failure. The test has to pass as many records as `messages` holds. It cannot see changes that it made to the handler's module, because every schedule imports the module again.
+
 ## How it works
 
 1. Twice runs the handler once without a fault and records every AWS call.
@@ -151,9 +170,12 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 | Two deliveries at once, two different messages at once | Done |
 | Report page, regression tests, benchmark | Done |
 | Blanket app | Runs locally, not yet on AWS |
-| `twice confirm` | Tested against a simulated AWS, not yet on AWS |
-| Repeats by the sender with a new message ID | Reported as a risk (TW05), not run |
-| Checks of SAM templates | Not started |
+| `twice confirm`, with the log lines it saw | Tested against a simulated AWS, not yet on AWS |
+| Repeats by the sender with a new message ID | Done |
+| Checks of SAM templates | Done, six rules |
+| Reuse of your own tests | Done |
+| `twice fix` | TW03 and TW07b only |
+| SARIF for GitHub code scanning | Written, not yet run on GitHub |
 
 ## Security
 
