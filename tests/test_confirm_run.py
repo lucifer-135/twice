@@ -776,7 +776,9 @@ def test_confirm_result_file_is_redacted(scanned, aws, monkeypatch):
 
     path = confirm.write_result(leaky, folder / "report")
 
-    assert read_json(path) == asdict(leaky) | {"note": "<arn>"}
+    proof = asdict(leaky)
+    del proof["evidence"]
+    assert read_json(path) == proof | {"note": "<arn>"}
 
 
 def test_redact_account_ids_and_arns():

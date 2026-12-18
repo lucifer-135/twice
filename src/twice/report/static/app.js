@@ -931,7 +931,41 @@ function awsPanel(proof) {
     proof.receive_count_2_seen
       ? el("p", {}, "The function's log shows the second delivery (receive count 2).")
       : null,
+    proof.evidence ? evidencePanel(proof.evidence) : null,
   );
+}
+
+/** What AWS showed besides the numbers: each delivery, and the item that changed. */
+function evidencePanel(evidence) {
+  const deliveries = evidence.log_lines.map((line) => [
+    line["@timestamp"] || "",
+    line.messageId,
+    line.receiveCount,
+  ]);
+  const names = [
+    ...new Set([...Object.keys(evidence.item_before), ...Object.keys(evidence.item_after)]),
+  ].sort();
+  const items = names.map((name) => [
+    name,
+    showValue(evidence.item_before[name]),
+    showValue(evidence.item_after[name]),
+  ]);
+  return el(
+    "details",
+    {},
+    el("summary", {}, "What AWS showed"),
+    deliveries.length
+      ? table(["Time (UTC)", "Message", "Receive count"], deliveries)
+      : el("p", {}, `No log lines: ${evidence.note || "the query found none"}.`),
+    items.length ? table(["Attribute", "Before", "After"], items) : null,
+    ...evidence.console_links.map((link) =>
+      el("p", {}, el("a", { href: link, rel: "noopener" }, link)),
+    ),
+  );
+}
+
+function showValue(value) {
+  return value === undefined ? "missing" : JSON.stringify(value);
 }
 
 function memberList(group) {

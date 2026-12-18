@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import boto3
 from moto import mock_aws
 
-from twice.confirm import stack
+from twice.confirm import evidence, stack
 
 
 class ProcessEnded(BaseException):
@@ -39,6 +39,7 @@ class FakeAws:
         monkeypatch.setattr(stack, "run_sam", self._run_sam)
         monkeypatch.setattr(stack, "read_outputs", lambda *_: self._outputs)
         monkeypatch.setattr(stack, "read_log", lambda *_: list(self._lines))
+        monkeypatch.setattr(evidence, "query_invocations", self._query_invocations)
         monkeypatch.setattr(stack, "sleep", lambda seconds: self._deliver())
         monkeypatch.setattr(stack, "RECEIVE_WAIT_SECONDS", 0)
 
@@ -165,6 +166,14 @@ class FakeAws:
         except (ProcessEnded, Exception):
             return False
         return True
+
+    def _query_invocations(self, *arguments, **options):
+        """Answer the Logs Insights query from the lines that the shim printed."""
+        return [
+            {"messageId": line["messageId"], "receiveCount": str(line["receiveCount"])}
+            for line in self._lines
+            if line["twice"] == "invoke"
+        ]
 
     def _log(self, line, flush):
         self._lines.append(json.loads(line))

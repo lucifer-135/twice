@@ -532,3 +532,17 @@ def test_groups_and_findings_survive_a_rewrite(write):
     assert before["findings"][0] == asdict(finding(crash("bad", 1))) | {
         "context": [[number, str(number)] for number in range(1, 6)]
     }
+
+
+def test_proof_carries_its_evidence(write):
+    out = write()
+    current = "bad-crash_after-warm-k1-v1"
+    confirm_result(out, current, {"Stock d-1 blankets": 40})
+    (out / "evidence").mkdir()
+    (out / "evidence" / f"{current}.json").write_text(
+        json.dumps({"finding_id": current, "receive_counts": [1, 2]}), encoding="utf-8"
+    )
+
+    write_page(out)
+
+    assert read_data(out)["confirm"][current]["evidence"]["receive_counts"] == [1, 2]

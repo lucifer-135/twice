@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ import boto3
 from twice.classifier import RISK
 from twice.config import HandlerConfig, TwiceConfig
 from twice.confirm.bundle import stage_bundle, unbundled_imports
+from twice.confirm.evidence import collect_evidence, console_links, redact
 from twice.confirm.faultplan import ConfirmPlan
 from twice.confirm.local_setup import LocalSetup, read_local_setup
 from twice.confirm.stack import (
@@ -25,6 +27,7 @@ from twice.confirm.stack import (
     stack_name_for,
 )
 from twice.confirm.template import build_template
+from twice.effects import index_items
 from twice.faults import FaultKind
 from twice.outcomes import Outcome, numbers_from, write_json, write_redacted_json
 from twice.redact import redact_strings
@@ -68,6 +71,8 @@ class ConfirmResult:
     region: str
     ran_at: str
     note: str = ""
+    # What AWS showed besides the numbers; written to evidence/, not to confirm/.
+    evidence: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -111,10 +116,10 @@ def run_confirm(
     setup = read_local_setup(cfg)
     stack = ConfirmStack(stack_name_for(cfg.name), region, setup)
     note = why_not_confirmable(finding, schedule, cfg, setup, faulted, clean)
-    comparison = NO_COMPARISON
+    comparison, evidence = NO_COMPARISON, None
     if not note:
-        comparison = _run_on_aws(
-            stack, cfg, schedule, setup, faulted, clean, keep_stack
+        comparison, evidence = _run_on_aws(
+            stack, cfg, schedule, setup, faulted, clean, keep_stack, finding
         )
     return ConfirmResult(
         finding_id=finding_id,
@@ -130,13 +135,21 @@ def run_confirm(
         region=region,
         ran_at=datetime.now(UTC).isoformat(timespec="seconds"),
         note=note,
+        evidence=evidence,
     )
 
 
 def write_result(result: ConfirmResult, report_dir: Path) -> Path:
+    """Write the proof to confirm/, and what AWS showed besides to evidence/."""
     path = report_dir / "confirm" / f"{result.finding_id}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_redacted_json(path, asdict(result))
+    proof = asdict(result)
+    evidence = proof.pop("evidence")
+    write_redacted_json(path, proof)
+    if evidence is not None:
+        evidence_path = report_dir / "evidence" / f"{result.finding_id}.json"
+        evidence_path.parent.mkdir(parents=True, exist_ok=True)
+        write_redacted_json(evidence_path, evidence)
     return path
 
 
@@ -192,7 +205,8 @@ def _run_on_aws(
     faulted: Outcome,
     clean: Outcome,
     keep_stack: bool,
-) -> Comparison:
+    finding: dict,
+) -> tuple[Comparison, dict]:
     messages = plan_messages(schedule, faulted.deliveries, cfg.bodies)
     last_receive = max(message.receive_count for message in messages)
     # Each delivery may wait for a whole visibility timeout.
@@ -211,13 +225,51 @@ def _run_on_aws(
         write_json(template_file, template)
         try:
             stack.deploy(template_file)
-            return repeat_until_confirmed(
+            started_at = int(time.time()) - 60
+            comparison = repeat_until_confirmed(
                 lambda: stack.run(messages, time_limit), schedule, faulted, clean
             )
+            # Before the stack goes, because deleting it also deletes its log group.
+            return comparison, _evidence(stack, setup, finding, started_at, keep_stack)
         finally:
             # Also after an error, because a stack that failed halfway stays too.
             if not keep_stack:
                 delete_stack(stack.name, stack.region)
+
+
+def _evidence(
+    stack: ConfirmStack,
+    setup: LocalSetup,
+    finding: dict,
+    started_at: int,
+    keep_stack: bool,
+) -> dict:
+    attempt = stack.last_attempt
+    service, _, table = finding["resource"].partition(":")
+    items: tuple[dict, dict] = ({}, {})
+    if service == "dynamodb" and table in setup.tables:
+        key_schema = setup.tables[table]["KeySchema"]
+        items = (
+            index_items(setup.items[table], key_schema),
+            attempt.tables.get(table, {}),
+        )
+    log_group = stack.outputs["LogGroupName"]
+    # A deleted stack takes its log and tables along, so links would lead nowhere.
+    links = []
+    if keep_stack:
+        table_name = stack.table_name(table) if service == "dynamodb" else None
+        links = console_links(stack.region, log_group, table_name)
+    evidence = collect_evidence(
+        finding["id"],
+        set(attempt.sent),
+        stack.logs,
+        log_group,
+        started_at,
+        items,
+        links,
+        expected=sum(line["twice"] == "invoke" for line in attempt.lines),
+    )
+    return asdict(redact(evidence))
 
 
 def plan_fault(schedule: Schedule, timeout_seconds: int) -> ConfirmPlan:

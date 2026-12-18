@@ -256,6 +256,9 @@ def _read_proofs(
         if finding is None:
             continue
         if proof["local_faulted"] == outcomes[finding.schedule_id].numbers:
+            evidence = folder.parent / "evidence" / path.name
+            if evidence.is_file():
+                proof["evidence"] = _read(evidence)
             proofs[finding.id] = proof
     return proofs
 

@@ -111,7 +111,7 @@ class ConfirmStack:
         completed = wait_for_lines(
             self._read_log, sent, deadline
         ) and self._wait_for_empty_queue(deadline)
-        return Attempt(
+        self.last_attempt = Attempt(
             sent=sent,
             lines=[line for line in self._read_log() if line["messageId"] in sent],
             completed=completed,
@@ -128,6 +128,18 @@ class ConfirmStack:
             },
             dlq_count=self._take_all(self._outputs["DlqUrl"]),
         )
+        return self.last_attempt
+
+    @property
+    def outputs(self) -> dict[str, str]:
+        return self._outputs
+
+    @property
+    def logs(self) -> BaseClient:
+        return self._logs
+
+    def table_name(self, table: str) -> str:
+        return self._name_of(table)
 
     def _client(self, service: str) -> BaseClient:
         return boto3.client(service, region_name=self.region)
