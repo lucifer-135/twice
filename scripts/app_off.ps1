@@ -20,7 +20,7 @@ function Invoke-Aws {
     }
 }
 
-$region = "ap-south-1"
+$region = "ap-southeast-2"
 $json = Invoke-Aws cloudformation describe-stacks --stack-name twice-app `
     --region $region --query "Stacks[0].Outputs" --output json
 $outputs = $json | Out-String | ConvertFrom-Json

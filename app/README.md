@@ -38,7 +38,7 @@ This creates resources in your AWS account, and they can cost money.
 
 ```powershell
 sam build --template-file app/template.yaml --build-dir .aws-sam/app
-sam deploy --template-file .aws-sam/app/template.yaml --stack-name twice-app --region ap-south-1 --capabilities CAPABILITY_IAM --resolve-s3
+sam deploy --template-file .aws-sam/app/template.yaml --stack-name twice-app --region ap-southeast-2 --capabilities CAPABILITY_IAM --resolve-s3
 ```
 
 The stack `twice-site` serves the page. Deploy it again with the output `ApiDomainName` of `twice-app` as its parameter of the same name, and then publish the page:
@@ -56,5 +56,5 @@ scripts/publish_site.ps1 -Dir app/web
 A message that fails five times moves to a second queue, and the alarm of the stack goes off. Until then the page shows "Not confirmed", so nobody drives to a depot for blankets that are not theirs. Find the cause in the log of the function first. Then send the messages back, with the output `LostClaimsQueueArn` of the stack:
 
 ```powershell
-aws sqs start-message-move-task --region ap-south-1 --source-arn <LostClaimsQueueArn>
+aws sqs start-message-move-task --region ap-southeast-2 --source-arn <LostClaimsQueueArn>
 ```

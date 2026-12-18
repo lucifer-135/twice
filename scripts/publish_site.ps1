@@ -31,7 +31,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $Dir "index.html"))) {
     throw "$Dir has no index.html, so it is not a site folder."
 }
 
-$region = "ap-south-1"
+$region = "ap-southeast-2"
 $site = @{}
 $json = Invoke-Aws cloudformation describe-stacks --stack-name twice-site `
     --region $region --query "Stacks[0].Outputs" --output json
