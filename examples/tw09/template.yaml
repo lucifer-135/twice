@@ -1,0 +1,45 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Example for `twice config`. The idempotency record of app.py expires after 30
+  seconds, while SQS can still deliver a message again for 5 x 60 = 300 seconds.
+
+Resources:
+  Worker:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: app.handler
+      Runtime: python3.14
+      Timeout: 10
+      Environment:
+        Variables:
+          IDEMPOTENCY_TABLE: !Ref Records
+      Events:
+        Requests:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt Requests.Arn
+            BatchSize: 1
+
+  Requests:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt LostRequests.Arn
+        maxReceiveCount: 5
+
+  LostRequests:
+    Type: AWS::SQS::Queue
+
+  Records:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH

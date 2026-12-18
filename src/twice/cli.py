@@ -8,9 +8,14 @@ import webbrowser
 from pathlib import Path
 
 import pytest
+import yaml
 
+from twice.cfn_yaml import load_template
+from twice.config_rules import ConfigRuleError, check_rules
+from twice.powertools import read_powertools_settings
 from twice.schedules import BASELINES
 
+FOUND = 1
 CANNOT_JUDGE = 2
 
 
@@ -25,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
         return _report(arguments)
     if arguments.command == "bench":
         return _bench(arguments)
+    if arguments.command == "config":
+        return _config(arguments)
     if not arguments.config.is_file():
         print(f"twice: there is no file {arguments.config}", file=sys.stderr)
         return CANNOT_JUDGE
@@ -84,6 +91,21 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         help="twice: every schedule. naive: only a second delivery. invocation: "
         "only crashes of a whole invocation. (default: twice)",
     )
+    config = commands.add_parser(
+        "config",
+        help="check the SQS trigger of a function in a SAM template",
+        description="Reads the template and the handler; runs and deploys nothing. "
+        "Exit code 0: nothing reachable. 1: at least one reachable hazard. 2: the "
+        "template cannot be read.",
+    )
+    config.add_argument("--template", type=Path, required=True, metavar="PATH")
+    config.add_argument("--function", required=True, metavar="LOGICAL_ID")
+    config.add_argument(
+        "--handler",
+        type=Path,
+        metavar="PATH",
+        help="default: the file that CodeUri and Handler of the function name",
+    )
     for command in (scan, confirm):
         command.add_argument(
             "--config", type=Path, default=Path("twice.toml"), metavar="PATH"
@@ -93,6 +115,41 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
             "--out", type=Path, default=Path("twice-report"), metavar="DIR"
         )
     return parser.parse_args(argv)
+
+
+def _config(arguments: argparse.Namespace) -> int:
+    try:
+        template = load_template(arguments.template)
+        handler = arguments.handler or _handler_file(
+            template, arguments.function, arguments.template.parent
+        )
+        findings = check_rules(
+            template,
+            arguments.function,
+            read_powertools_settings(handler),
+            handler.read_text(encoding="utf-8"),
+        )
+    except (ConfigRuleError, OSError, yaml.YAMLError) as error:
+        print(f"twice: {error}", file=sys.stderr)
+        return CANNOT_JUDGE
+    for finding in findings:
+        reachable = "yes" if finding.reachable else "no"
+        print(
+            f"{finding.rule}  {finding.tw_id or '-'}  reachable in this deployment: "
+            f"{reachable}, because {finding.because}\n    {finding.doc_url}"
+        )
+    if not findings:
+        print("No rule applies to this trigger.")
+    return FOUND if any(finding.reachable for finding in findings) else 0
+
+
+def _handler_file(template: dict, function_id: str, folder: Path) -> Path:
+    function = template.get("Resources", {}).get(function_id) or {}
+    properties = function.get("Properties", {})
+    module = str(properties.get("Handler", "")).rsplit(".", 1)[0]
+    if not module:
+        raise ConfigRuleError(f"{function_id} has no Handler; name one with --handler")
+    return folder / str(properties.get("CodeUri", ".")) / f"{module.replace('.', '/')}.py"
 
 
 def _scan(config: Path, out: Path, handlers: list[str]) -> int:
