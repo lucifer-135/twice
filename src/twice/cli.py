@@ -1,6 +1,7 @@
 """The `twice` command."""
 
 import argparse
+import contextlib
 import io
 import json
 import sys
@@ -13,6 +14,7 @@ import yaml
 from twice.cfn_yaml import load_template
 from twice.config import load_config
 from twice.config_rules import ConfigRuleError, check_rules
+from twice.fix import FixError, verify_fix
 from twice.powertools import read_powertools_settings
 from twice.sarif import write_sarif
 from twice.schedules import BASELINES
@@ -39,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         return CANNOT_JUDGE
     if arguments.command == "confirm":
         return _confirm(arguments)
+    if arguments.command == "fix":
+        return _fix(arguments)
     return _scan(
         arguments.config, arguments.out, arguments.handlers, arguments.sarif
     )
@@ -116,11 +120,19 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         metavar="PATH",
         help="default: the file that CodeUri and Handler of the function name",
     )
-    for command in (scan, confirm):
+    fix = commands.add_parser(
+        "fix",
+        help="propose a fix for one finding and run every schedule on it",
+        description="Changes a copy of the handler, never your own file, and saves the "
+        "proposal in the report folder. Exit code 0: no finding is left. 1: findings "
+        "are left. 2: no template fits, or an error.",
+    )
+    fix.add_argument("finding_id", metavar="FINDING")
+    for command in (scan, confirm, fix):
         command.add_argument(
             "--config", type=Path, default=Path("twice.toml"), metavar="PATH"
         )
-    for command in (scan, confirm, report, bench):
+    for command in (scan, confirm, fix, report, bench):
         command.add_argument(
             "--out", type=Path, default=Path("twice-report"), metavar="DIR"
         )
@@ -181,6 +193,29 @@ def _scan(
     if json.loads((out / "unmodeled.json").read_text(encoding="utf-8")):
         return CANNOT_JUDGE
     return int(exit_code)
+
+
+def _fix(arguments: argparse.Namespace) -> int:
+    try:
+        result = verify_fix(
+            arguments.finding_id, arguments.config, arguments.out, _scan_quietly
+        )
+    except FixError as error:
+        print(f"twice: {error}", file=sys.stderr)
+        return CANNOT_JUDGE
+    print(
+        f"{result.tw_id} in {result.handler}, under the same schedules: "
+        f"before: {result.before} findings, after: {result.after} findings"
+    )
+    print(f"Proposed file: {result.fixed_file}")
+    print(f"Diff: {result.diff_file}")
+    return FOUND if result.after else 0
+
+
+def _scan_quietly(config: Path, out: Path, handlers: list[str]) -> int:
+    """Scan a copy whose report is thrown away, so its messages would mislead."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        return _scan(config, out, handlers)
 
 
 def _report(arguments: argparse.Namespace) -> int:
