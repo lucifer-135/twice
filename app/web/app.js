@@ -53,6 +53,9 @@ class SwitchedOff extends Error {}
 /** The drive is unknown or older than 24 hours. */
 class DriveOver extends Error {}
 
+/** The drive has taken as many requests as it may. */
+class DriveFull extends Error {}
+
 async function callApi(method, path, body) {
   let response;
   try {
@@ -68,6 +71,7 @@ async function callApi(method, path, body) {
   // Only the API itself explains a refusal. Without it, nobody is there.
   if (!answer?.error) throw new SwitchedOff(`status ${response.status}`);
   if (response.status === 404) throw new DriveOver(answer.error);
+  if (response.status === 409) throw new DriveFull(answer.error);
   throw new Error(answer.error);
 }
 
@@ -86,7 +90,12 @@ async function send(request, isCancel) {
       schedulePoll(400);
       return;
     } catch (error) {
-      if (!(error instanceof Trouble)) return handle(error);
+      if (!(error instanceof Trouble)) {
+        // Nothing was sent, so the page must not wait for an answer.
+        request.failed = error instanceof DriveFull;
+        remember();
+        return handle(error);
+      }
       await new Promise((done) => setTimeout(done, attempt * 1_000));
     }
   }
@@ -135,6 +144,7 @@ async function poll() {
 
 function handle(error) {
   if (error instanceof SwitchedOff) tell("off");
+  else if (error instanceof DriveFull) tell("full");
   else if (error instanceof DriveOver) {
     tell("over");
     localStorage.removeItem(`sent:${driveId}`);

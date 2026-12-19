@@ -37,6 +37,7 @@ const STRINGS = {
   shared: "Link copied. Both phones now see the same depots.",
   share_by_hand: "Copy this address: {link}",
   over: "This drive is over. Open a new one.",
+  full: "This drive has taken all the claims it can. Open a new one.",
   off: "The live page is switched off at the moment. The report below still works.",
   trouble: "No connection. Trying again.",
   new_drive: "Open a new drive",

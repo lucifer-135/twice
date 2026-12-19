@@ -23,6 +23,9 @@ SHELTERS = ("shelter-1", "shelter-2", "shelter-3")
 BADGES = ("badge-1", "badge-2", "badge-3", "badge-4")
 BLANKETS_PER_CLAIM = 40
 DRIVE_SECONDS = 24 * 60 * 60
+# Each look at a drive reads all its requests. The blankets last for 6 claims, so
+# this leaves room for many that are cancelled or find an empty depot.
+REQUESTS_PER_DRIVE = 200
 # As crypto.randomUUID() makes them in the browser.
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -86,6 +89,7 @@ def claim_blankets(path, body):
     drive_id = path["drive_id"]
     request = parse_claim(body)
     [depot, *_] = read_depots(drive_id)
+    refuse_when_full(drive_id, REQUESTS_PER_DRIVE)
     return send(
         "claim",
         drive_id,
@@ -101,6 +105,9 @@ def cancel_claim(path, body):
     if not UUID.fullmatch(request_id):
         raise Refused(400, "request_id must be a UUID")
     [depot, *_] = read_depots(drive_id)
+    # A cancel that comes before its claim is stored as well. The higher limit lets a
+    # visitor cancel what was claimed before the drive was full.
+    refuse_when_full(drive_id, 2 * REQUESTS_PER_DRIVE)
     return send("cancel", drive_id, depot["expires_at"], request_id=request_id)
 
 
@@ -158,6 +165,19 @@ def read_depots(drive_id):
     if not depots or depots[0]["expires_at"] <= time.time():
         raise Refused(404, "there is no such drive, or it is over")
     return depots
+
+
+def refuse_when_full(drive_id, limit):
+    """Refuse a request beyond the limit. Those still in the queue do not count."""
+    answer = dynamodb.query(
+        TableName=os.environ["REQUESTS_TABLE"],
+        KeyConditionExpression="drive_id = :drive_id",
+        ExpressionAttributeValues={":drive_id": drive_id},
+        Select="COUNT",
+        Limit=limit,
+    )
+    if answer["Count"] >= limit:
+        raise Refused(409, "this drive is full; start a new one")
 
 
 def query_all(table, drive_id):

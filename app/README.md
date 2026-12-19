@@ -11,7 +11,7 @@ The hard part is the last bundle. Amazon SQS can deliver a claim twice, and two 
 3. `worker/claims.py` takes the message from the queue. One DynamoDB transaction stores the request and takes the blankets. Both happen or neither does, and a second delivery of the message changes nothing.
 4. The page asks for the state of the drive until it has the answer.
 
-Each visitor gets a drive of their own, which lasts 24 hours. Whoever has the link can use it, so two phones with the same link see the same depots. The app has no login and no free text, and it stores no names.
+Each visitor gets a drive of their own, which lasts 24 hours. Whoever has the link can use it, so two phones with the same link see the same depots. The app has no login and no free text, and it stores no names. A drive takes 200 claims, because each look at it reads all of them.
 
 The count check below each depot adds up the claims that stand and compares the result with the shelf. The page shows a difference and does not hide it.
 

@@ -33,6 +33,7 @@ def call(restore_process):
             response = handler(event, None)
             return response["statusCode"], json.loads(response["body"])
 
+        send.handler = handler
         yield send
 
 
@@ -209,3 +210,31 @@ def test_wrong_count_is_shown_and_not_hidden(call, drive_id):
 
     checks = {one["depot_id"]: one["count_check"]["matches"] for one in drive["depots"]}
     assert checks == {"depot-1": True, "depot-2": True, "depot-3": False}
+
+
+def test_drive_takes_a_limited_number_of_requests(call, drive_id):
+    """Each look at a drive reads all its requests, and anyone can send more."""
+    limit = call.handler.__globals__["REQUESTS_PER_DRIVE"]
+    table = boto3.resource("dynamodb").Table(os.environ["REQUESTS_TABLE"])
+    with table.batch_writer() as batch:
+        for number in range(limit):
+            batch.put_item(Item={"drive_id": drive_id, "request_id": str(number)})
+
+    full = (409, {"error": "this drive is full; start a new one"})
+    assert send_claim(call, drive_id) == full
+    assert queued_messages() == []
+    # A visitor can still cancel what was claimed before the drive was full.
+    assert send_cancel(call, drive_id)[0] == 202
+    with table.batch_writer() as batch:
+        for number in range(limit, 2 * limit):
+            batch.put_item(Item={"drive_id": drive_id, "request_id": str(number)})
+    # A cancel of an unknown request is stored too, so it has a limit as well.
+    assert send_cancel(call, drive_id) == full
+
+
+def send_cancel(call, drive_id):
+    return call(
+        "POST /api/drives/{drive_id}/claims/{request_id}/cancel",
+        drive_id=drive_id,
+        request_id=str(uuid.uuid4()),
+    )
