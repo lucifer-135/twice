@@ -47,6 +47,7 @@ The live site uses Amplify Hosting, because AWS did not let our new account crea
 
 ```powershell
 aws cloudformation deploy --template-file site/amplify.yaml --stack-name twice-pages --region ap-southeast-2 --parameter-overrides ApiDomainName=<ApiDomainName>
+uv run twice report --intro site/judge-card.html
 uv run python scripts/publish_amplify.py
 ```
 

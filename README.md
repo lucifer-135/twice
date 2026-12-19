@@ -4,11 +4,14 @@ Forty blankets are on the shelf and the app says zero. Twice finds the bug behin
 
 Twice tests Python AWS Lambda handlers triggered by Amazon SQS. It runs your handler on your own computer, stops it at each AWS call, delivers the message again, and reports every effect that happened twice or never. It is for whoever writes the code behind a winter drive or a New Year sale: test it before the busy night, not during it.
 
-See it without installing anything:
+## How to judge this in 90 seconds
 
-- [The report of the benchmark](https://main.d2whadk1hkgsof.amplifyapp.com/report/index.html#tw01_blanket_dispatch-crash_after-warm-k1-v1), opened on a bug that Twice also confirmed on AWS. Pick another moment for the crash.
-- [The blanket app](https://main.d2whadk1hkgsof.amplifyapp.com/index.html), an example app on AWS. Open the same drive on two phones and claim the last bundle on both.
-- [The report of that app](https://main.d2whadk1hkgsof.amplifyapp.com/app-report/index.html), which checks its own message handler.
+1. [Use it with a friend.](https://main.d2whadk1hkgsof.amplifyapp.com/index.html) Open the blanket app, send the link of your drive to a second phone, and both claim the last bundle. One of you gets it.
+2. [Find the bad moment.](https://main.d2whadk1hkgsof.amplifyapp.com/report/index.html#tw02_marker_before_dispatch-crash_after-warm-k2-v1) Pick where the handler crashes. One of the three moments loses the request.
+3. [See the proof.](https://main.d2whadk1hkgsof.amplifyapp.com/report/index.html#tw01_blanket_dispatch-crash_after-warm-k1-v1) This bug was repeated on AWS: the message came twice, and the stock ended at 0 instead of 40.
+4. [Run it yourself.](#try-it) Three commands, and no AWS account.
+
+The app is an example with made-up data. [Its own report](https://main.d2whadk1hkgsof.amplifyapp.com/app-report/index.html) shows what Twice tried on its message handler.
 
 ## The bug
 
