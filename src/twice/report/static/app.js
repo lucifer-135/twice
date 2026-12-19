@@ -37,6 +37,7 @@ const KINDS = {
   error_after_apply: "Error from AWS",
   partial_batch: "Error from AWS",
   duplicate: "Repeat",
+  producer_retry: "Sent again by the sender",
   concurrent: "Two at the same moment",
   conflict: "Two different messages",
 };
@@ -121,10 +122,12 @@ function describeMoment(schedule) {
   const fault = faultOf(schedule);
   if (schedule.kind === "duplicate") return "Delivered again after it was handled";
   if (schedule.interleaving) {
-    const what = schedule.kind === "conflict" ? "different messages" : "deliveries";
+    const pairs = { conflict: "different messages", producer_retry: "copies of the request" };
+    const what = pairs[schedule.kind] ?? "deliveries";
     const order = turnsOf(schedule).join(", ");
     return `Two ${what} at once, with calls in the order ${order}`;
   }
+  if (schedule.kind === "producer_retry") return "Sent again by the sender, as a new message";
   if (!fault) return "Nothing goes wrong";
   if (fault.kind === "crash_at_end") return "Crash after its last call";
 
@@ -927,6 +930,8 @@ function awsPanel(proof) {
       el("span", { class: "run-label" }, "RECORDED ON AWS"),
       ` Region ${proof.region}, ${date}`,
     ),
+    // The panel shows on every schedule of the bug, and only this one ran on AWS.
+    el("p", {}, "The run on AWS: ", el("code", {}, proof.finding_id)),
     table(["Number", "On AWS", "Simulated", "Nothing goes wrong"], rows),
     proof.receive_count_2_seen
       ? el("p", {}, "The function's log shows the second delivery (receive count 2).")

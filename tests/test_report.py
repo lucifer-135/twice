@@ -2,6 +2,7 @@ import json
 import re
 import webbrowser
 from dataclasses import asdict, fields
+from pathlib import Path
 
 import pytest
 from runs import REQUEST, bench_source, read_json, write_scan_project
@@ -12,6 +13,7 @@ from twice.classifier import Finding, FindingGroup
 from twice.cli import main
 from twice.faults import FaultKind
 from twice.outcomes import Outcome
+from twice.report import writer
 from twice.report.writer import (
     clean_handlers,
     code_context,
@@ -22,7 +24,15 @@ from twice.report.writer import (
     write_page,
     write_report,
 )
-from twice.schedules import MessageSpec, Schedule, Step
+from twice.schedules import (
+    CONCURRENT,
+    PARTIAL_BATCH,
+    PRODUCER_RETRY,
+    TWO_MESSAGES,
+    MessageSpec,
+    Schedule,
+    Step,
+)
 
 PAGE_FILES = {"index.html", "app.js", "style.css", "data.js"}
 DATA_KEYS = {
@@ -410,6 +420,17 @@ def test_page_loads_nothing_from_other_sites(write):
     for name in ("index.html", "app.js", "style.css"):
         text = (out / name).read_text(encoding="utf-8")
         assert not re.search(r"(https?:)?//[a-z0-9-]+\.", text), name
+
+
+def test_page_has_a_heading_for_every_kind_of_schedule():
+    """A kind without one shows up on the page as "undefined"."""
+    page = (Path(writer.__file__).parent / "static" / "app.js").read_text("utf-8")
+    [headings] = re.findall(r"^const KINDS = \{\n(.*?)^\};", page, re.M | re.S)
+
+    # `twice confirm` alone pauses a handler, so no schedule has that kind.
+    planned = {kind.value for kind in FaultKind if kind != FaultKind.PAUSE_AFTER}
+    planned |= {"duplicate", PARTIAL_BATCH, CONCURRENT, TWO_MESSAGES, PRODUCER_RETRY}
+    assert set(re.findall(r"^  (\w+):", headings, re.M)) == planned
 
 
 # The commands.
