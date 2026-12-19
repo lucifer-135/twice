@@ -41,9 +41,19 @@ sam build --template-file app/template.yaml --build-dir .aws-sam/app
 sam deploy --template-file .aws-sam/app/template.yaml --stack-name twice-app --region ap-southeast-2 --capabilities CAPABILITY_IAM --resolve-s3
 ```
 
-The stack `twice-site` serves the page. Deploy it again with the output `ApiDomainName` of `twice-app` as its parameter of the same name, and then publish the page:
+The page goes online in one of two ways. Both need the output `ApiDomainName` of `twice-app`.
+
+The live site uses Amplify Hosting, because AWS did not let our new account create CloudFront distributions. The script uploads the page and both reports, so run `twice scan` for the benchmark and for the app first:
 
 ```powershell
+aws cloudformation deploy --template-file site/amplify.yaml --stack-name twice-pages --region ap-southeast-2 --parameter-overrides ApiDomainName=<ApiDomainName>
+uv run python scripts/publish_amplify.py
+```
+
+The other way is a private S3 bucket behind CloudFront. Its template has never finished a deployment on AWS:
+
+```powershell
+sam deploy --template-file site/template.yaml --stack-name twice-site --region ap-southeast-2 --capabilities CAPABILITY_IAM --parameter-overrides ApiDomainName=<ApiDomainName>
 scripts/publish_site.ps1 -Dir app/web
 ```
 

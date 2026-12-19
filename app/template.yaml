@@ -3,7 +3,7 @@ Transform: AWS::Serverless-2016-10-31
 Description: >-
   Blanket app, the example application of Twice. An HTTP API puts each claim on a
   queue, and one function takes the blankets out of the depot. The page itself is
-  in the stack twice-site.
+  in the stack twice-pages.
 
 Globals:
   Function:
@@ -189,7 +189,7 @@ Outputs:
     Description: API that scripts/app_off.ps1 switches off and on
     Value: !Ref Api
   ApiDomainName:
-    Description: Value for the parameter ApiDomainName of the stack twice-site
+    Description: Value for the parameter ApiDomainName of the stacks twice-pages and twice-site
     Value: !Sub "${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
   LostClaimsQueueArn:
     Description: Queue that holds the claims that failed five times

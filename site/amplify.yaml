@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The Twice site on Amplify Hosting: the page of the blanket app and two reports. It
+  does the work of template.yaml in an AWS account that may not create CloudFront
+  distributions yet. scripts/publish_amplify.py uploads to it.
+
+Parameters:
+  ApiDomainName:
+    Type: String
+    Description: Output ApiDomainName of the stack twice-app
+
+Resources:
+  Site:
+    Type: AWS::Amplify::App
+    Properties:
+      Name: !Ref AWS::StackName
+      Platform: WEB
+      # The page and its API share one address, so the browser needs no CORS.
+      CustomRules:
+        - Source: /api/<*>
+          Target: !Sub "https://${ApiDomainName}/api/<*>"
+          Status: "200"
+      CustomHeaders: |
+        customHeaders:
+          - pattern: "**"
+            headers:
+              - key: Strict-Transport-Security
+                value: max-age=31536000
+              - key: X-Content-Type-Options
+                value: nosniff
+              - key: X-Frame-Options
+                value: SAMEORIGIN
+              - key: Referrer-Policy
+                value: strict-origin-when-cross-origin
+
+  # Without a connected repository, files arrive only through the script.
+  MainBranch:
+    Type: AWS::Amplify::Branch
+    Properties:
+      AppId: !GetAtt Site.AppId
+      BranchName: main
+      Stage: PRODUCTION
+      EnableAutoBuild: false
+
+Outputs:
+  AppId:
+    Description: App that scripts/publish_amplify.py uploads to
+    Value: !GetAtt Site.AppId
+  SiteUrl:
+    Description: Address of the site
+    Value: !Sub "https://${MainBranch.BranchName}.${Site.DefaultDomain}"

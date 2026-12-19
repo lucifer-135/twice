@@ -4,6 +4,12 @@ Forty blankets are on the shelf and the app says zero. Twice finds the bug behin
 
 Twice tests Python AWS Lambda handlers triggered by Amazon SQS. It runs your handler on your own computer, stops it at each AWS call, delivers the message again, and reports every effect that happened twice or never. It is for whoever writes the code behind a winter drive or a New Year sale: test it before the busy night, not during it.
 
+See it without installing anything:
+
+- [The report of the benchmark](https://main.d2whadk1hkgsof.amplifyapp.com/report/index.html#tw01_blanket_dispatch-crash_after-warm-k1-v1), opened on a bug that Twice also confirmed on AWS. Pick another moment for the crash.
+- [The blanket app](https://main.d2whadk1hkgsof.amplifyapp.com/index.html), an example app on AWS. Open the same drive on two phones and claim the last bundle on both.
+- [The report of that app](https://main.d2whadk1hkgsof.amplifyapp.com/app-report/index.html), which checks its own message handler.
+
 ## The bug
 
 SQS delivers a message at least once. When a Lambda function dies after its work and before SQS hears about it, the same message comes back. This handler passes every ordinary test:
@@ -169,7 +175,7 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 | Crashes, timeouts, errors, second delivery, batches | Done |
 | Two deliveries at once, two different messages at once | Done |
 | Report page, regression tests, benchmark | Done |
-| Blanket app | Runs locally. The API and the message handler also run on AWS; the page is not online yet |
+| Blanket app | Runs locally and on AWS |
 | `twice confirm`, with the log lines it saw | One finding confirmed on AWS (TW01), the rest tested against a simulated AWS |
 | Repeats by the sender with a new message ID | Done |
 | Checks of SAM templates | Done, six rules |
