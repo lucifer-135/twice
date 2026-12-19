@@ -15,9 +15,7 @@ const SEND_TRIES = 3;
 const main = document.getElementById("main");
 const news = document.getElementById("news");
 const live = document.getElementById("live");
-const languageButton = document.getElementById("language");
 
-let language = localStorage.getItem("language") ?? "en";
 let choice = { badge: BADGES[0], shelter: SHELTERS[0] };
 let driveId = "";
 let drive = null;
@@ -29,7 +27,7 @@ let slowdown = 1;
 let drawn = "";
 
 function say(key, values = {}) {
-  return STRINGS[language][key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  return STRINGS[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
 }
 
 /** Build an element. An attribute such as `onclick` takes a function. */
@@ -184,7 +182,7 @@ function draw() {
     ...others,
   ];
   // Most answers bring nothing new, and drawing again would disturb a screen reader.
-  const picture = JSON.stringify([language, choice, driveId, drive?.depots, slips]);
+  const picture = JSON.stringify([choice, driveId, drive?.depots, slips]);
   if (picture === drawn) return;
   drawn = picture;
   // A screen reader hears the answer to the newest claim without looking for it.
@@ -386,28 +384,9 @@ function openDrive() {
   if (driveId) poll();
 }
 
-function setLanguage(chosen) {
-  language = chosen;
-  localStorage.setItem("language", chosen);
-  document.documentElement.lang = chosen;
-  document.title = say("title");
-  for (const element of document.querySelectorAll("[data-text]")) {
-    element.textContent = say(element.dataset.text);
-  }
-  languageButton.textContent = chosen === "en" ? "हिन्दी" : "English";
-  languageButton.lang = chosen === "en" ? "hi" : "en";
-  const shown = news.dataset.kind;
-  if (shown) tell(shown, { link: location.href });
-  draw();
-}
-
-languageButton.addEventListener("click", () =>
-  setLanguage(language === "en" ? "hi" : "en"),
-);
 addEventListener("hashchange", openDrive);
 document.addEventListener("visibilitychange", () => schedulePoll(0));
 
 const savedChoice = JSON.parse(localStorage.getItem("choice") ?? "null");
 if (savedChoice) choice = savedChoice;
-setLanguage(language);
 openDrive();

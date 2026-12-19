@@ -29,8 +29,8 @@
   --right: #14593a;
   --wool: #b23a48;
   --focus: #ffb02e;
-  --text: "Anek Latin", "Nirmala UI", "Noto Sans Devanagari", "Segoe UI", sans-serif;
-  --hand: Kalam, "Nirmala UI", "Noto Sans Devanagari", "Segoe Print", cursive;
+  --text: "Anek Latin", "Segoe UI", sans-serif;
+  --hand: Kalam, "Segoe Print", cursive;
 }
 
 *,
@@ -97,13 +97,6 @@ button:disabled {
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
-}
-
-.top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
 }
 
 .news {
