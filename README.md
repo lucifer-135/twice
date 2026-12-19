@@ -53,7 +53,7 @@ Then run `uv run twice scan`. Every effect has to happen exactly once unless `[c
 - `batch_size` is the number of messages for each invocation.
 - `conflict_message` names a second message. Twice then runs the two at the same time, in the different orders of their AWS calls.
 
-`twice confirm FINDING` repeats a finding on real AWS, in a stack that it deletes afterwards. It can cost money. So far it has only been tested against a simulated AWS.
+`twice confirm FINDING` repeats a finding on real AWS, in a stack that it deletes afterwards. It can cost money. On 20 December 2026 it confirmed one finding of the benchmark, TW01 in `tw01_blanket_dispatch`, in `ap-southeast-2`: the function died, SQS delivered the message a second time, and 80 blankets left the depot instead of 40, as in the run on the computer. No other finding has been repeated on AWS yet.
 
 ### More commands
 
@@ -169,8 +169,8 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 | Crashes, timeouts, errors, second delivery, batches | Done |
 | Two deliveries at once, two different messages at once | Done |
 | Report page, regression tests, benchmark | Done |
-| Blanket app | Runs locally, not yet on AWS |
-| `twice confirm`, with the log lines it saw | Tested against a simulated AWS, not yet on AWS |
+| Blanket app | Runs locally. The API and the message handler also run on AWS; the page is not online yet |
+| `twice confirm`, with the log lines it saw | One finding confirmed on AWS (TW01), the rest tested against a simulated AWS |
 | Repeats by the sender with a new message ID | Done |
 | Checks of SAM templates | Done, six rules |
 | Reuse of your own tests | Done |
