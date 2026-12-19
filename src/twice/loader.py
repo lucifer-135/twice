@@ -2,7 +2,8 @@
 
 import importlib.util
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 
@@ -58,17 +59,27 @@ def _import_entry(entry_file: Path, project_root: Path) -> ModuleType:
     name = f"_twice_{entry_file.stem}"
     spec = importlib.util.spec_from_file_location(name, entry_file)
     module = importlib.util.module_from_spec(spec)
-    modules_before = set(sys.modules)
-    sys.modules[name] = module
-    try:
+    with noting_imports(project_root):
+        sys.modules[name] = module
         spec.loader.exec_module(module)
+    return module
+
+
+@contextmanager
+def noting_imports(project_root: Path) -> Iterator[None]:
+    """Make the next fresh load import again what is imported in this block.
+
+    A handler can also import a helper module while it handles a message.
+    """
+    modules_before = set(sys.modules)
+    try:
+        yield
     finally:
         _modules_added_by_loads.update(
             added
             for added in sys.modules.keys() - modules_before
             if _is_project_module(sys.modules[added], project_root.resolve())
         )
-    return module
 
 
 def _is_project_module(module: ModuleType, project_root: Path) -> bool:

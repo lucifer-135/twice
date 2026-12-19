@@ -28,6 +28,7 @@ class CallRecord:
     """One AWS call. `index` counts from 1 within its invocation.
 
     `unprocessed_items` holds the part of a BatchWriteItem that DynamoDB refused.
+    `region` is that of the client, which a handler can set by itself.
     """
 
     invocation: str
@@ -41,6 +42,7 @@ class CallRecord:
     applied: bool = False
     error: str | None = None
     unprocessed_items: dict = field(default_factory=dict)
+    region: str | None = None
 
 
 class Gate(Protocol):
@@ -194,6 +196,7 @@ class Recorder:
                 file=file,
                 line=line,
                 via_powertools=via_powertools,
+                region=client.meta.region_name,
             )
             self.calls.append(record)
         return record

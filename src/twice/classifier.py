@@ -1,5 +1,6 @@
 """Names the hazard behind each violation, and says what it means for the user."""
 
+import ast
 import hashlib
 import json
 import re
@@ -109,7 +110,7 @@ def classify(
     matching = [
         tw_id for tw_id in PRECEDENCE if tw_id in RULES and RULES[tw_id](evidence)
     ]
-    file, line = _find_line(evidence, cfg.project_root)
+    file, line = _find_line(evidence)
     return Finding(
         id=f"{schedule.id}-v{number}",
         handler=schedule.handler,
@@ -296,7 +297,7 @@ def message_id_risks(
             verdict=RISK,
             resource=resource,
             key=None,
-            file=_relative_file(call, cfg.project_root),
+            file=_relative_file(call.file, cfg.project_root),
             line=call.line,
             sentence="Deduplicates on the SQS messageId; "
             "a producer retry with a new messageId runs again",
@@ -437,20 +438,37 @@ def _has_item_key(violation: Violation) -> bool:
     return violation.key is not None and violation.resource.startswith("dynamodb:")
 
 
-def _find_line(evidence: Evidence, project_root: Path) -> tuple[str, int]:
+def _find_line(evidence: Evidence) -> tuple[str, int]:
     """Return the line that did the effect once more, or that should have done it."""
+    project_root = evidence.cfg.project_root
     in_faulted = _calls_on(evidence.violation, evidence.faulted)
     in_clean = _calls_on(evidence.violation, evidence.clean)
+    if not in_faulted and not in_clean:
+        # For example a write at import time, which belongs to no delivery.
+        return _handler_definition(evidence.cfg)
     if evidence.violation.verdict == LOST:
         call = (in_clean or in_faulted)[-1]
     else:
         call = (in_faulted or in_clean)[-1]
-    return _relative_file(call, project_root), call.line
+    return _relative_file(call.file, project_root), call.line
 
 
-def _relative_file(call: CallRecord, project_root: Path) -> str:
+def _handler_definition(cfg: HandlerConfig) -> tuple[str, int]:
+    module = ast.parse(cfg.entry_file.read_bytes())
+    lines = [
+        node.lineno
+        for node in module.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.name == cfg.entry_function
+    ]
+    # An imported handler or a class has no `def` line in this file.
+    line = lines[0] if lines else 1
+    return _relative_file(str(cfg.entry_file), cfg.project_root), line
+
+
+def _relative_file(filename: str, project_root: Path) -> str:
     """Leave out the developer's own folders, which do not belong in a report."""
-    file = Path(call.file)
+    file = Path(filename)
     if file.is_absolute() and file.is_relative_to(project_root):
         file = file.relative_to(project_root)
     return file.as_posix()
@@ -500,9 +518,12 @@ def _find_change(violation: Violation, clean: RunResult) -> float | None:
         after = {violation.key: after.get(violation.key, {})}
     for key, item in after.items():
         for attribute, value in item.items():
-            if attribute in json.loads(key) or not _is_number(value):
+            first = before.get(key, {}).get(attribute, 0)
+            if attribute in json.loads(key) or not (
+                _is_number(value) and _is_number(first)
+            ):
                 continue
-            change = abs(value - before.get(key, {}).get(attribute, 0))
+            change = abs(value - first)
             if change:
                 return change
     return None

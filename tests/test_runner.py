@@ -1,9 +1,15 @@
 import os
 import socket
+import sys
+import threading
+import time
+from dataclasses import replace
 
 import pytest
 from botocore.loaders import JSONFileLoader
 from runs import CLOCK_START, clean, run
+
+from twice import runner
 
 PUT_LOG_ITEM = """
 import boto3
@@ -353,3 +359,125 @@ def test_endless_queue_stops_at_the_drain_limit(project, monkeypatch):
 
     assert result.warnings == ["drain limit reached"]
     assert len(result.invocations) == 1
+
+
+USE_ANOTHER_REGION = """
+import boto3
+client = boto3.client("dynamodb", region_name="us-east-1")
+
+def create_resources():
+    client.create_table(
+        TableName="Log",
+        KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+def handler(event, context):
+    client.put_item(TableName="Log", Item={"id": {"S": "r-1001"}})
+"""
+
+
+def test_table_in_another_region_is_unmodeled(project):
+    """The snapshot holds no table of that Region, so every run would look clean."""
+    cfg = project(USE_ANOTHER_REGION)
+
+    result = clean(replace(cfg, setup_file=cfg.entry_file))
+
+    [reason] = result.unmodeled
+    assert reason == (
+        "DynamoDB in us-east-1, while this run reads ap-south-1 "
+        "(set AWS_DEFAULT_REGION=us-east-1)"
+    )
+
+
+def test_table_in_another_region_is_judged_when_the_variable_names_it(
+    project, monkeypatch
+):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    cfg = project(USE_ANOTHER_REGION)
+
+    result = clean(replace(cfg, setup_file=cfg.entry_file))
+
+    assert result.unmodeled == []
+    assert len(result.snapshot.tables["Log"]) == 1
+
+
+def test_helper_imported_inside_the_handler_is_new_on_a_cold_start(project, tmp_path):
+    (tmp_path / "late_helper.py").write_text("SEEN = []", encoding="utf-8")
+    source = PUT_LOG_ITEM + """
+def handler(event, context):
+    import late_helper
+    late_helper.SEEN.append(1)
+    put("x")
+    return len(late_helper.SEEN)
+"""
+    cfg = project(source)
+
+    assert responses(run(cfg, "crash_at_end")) == [None, 1]
+    assert responses(run(cfg, "crash_at_end", env="cold")) == [None, 1]
+    assert responses(clean(cfg)) == [1]
+
+
+WRITE_FROM_A_THREAD = PUT_LOG_ITEM + """
+import threading, time
+
+def write_late():
+    time.sleep(0.3)
+    put("late")
+
+def handler(event, context):
+    threading.Thread(target=write_late).start()
+"""
+
+
+def test_call_after_the_handler_returned_is_unmodeled(project):
+    """Lambda freezes such a thread, so nobody can say whether its call happens."""
+    result = clean(project(WRITE_FROM_A_THREAD))
+
+    assert result.unmodeled == ["AWS call from a thread that outlived the handler"]
+
+
+def test_thread_that_never_ends_cannot_call_aws_after_the_run(project, monkeypatch):
+    monkeypatch.setattr(runner, "THREAD_LIMIT_S", 0.2)
+    monkeypatch.setattr(sys, "handler_errors", [], raising=False)
+    source = PUT_LOG_ITEM + """
+import sys, threading, time
+
+def write_for_ever():
+    while True:
+        try:
+            time.sleep(0.5)
+            put("late")
+        except BaseException as error:
+            sys.handler_errors.append(type(error).__name__)
+            if len(sys.handler_errors) == 3:
+                return
+
+def handler(event, context):
+    threading.Thread(target=write_for_ever, name="writer", daemon=True).start()
+"""
+
+    result = clean(project(source))
+    [writer] = [one for one in threading.enumerate() if one.name == "writer"]
+    writer.join(10)
+
+    assert result.unmodeled == ["a thread of the handler that did not end"]
+    assert sys.handler_errors == ["TwiceCrash"] * 3
+
+
+def test_idle_thread_pool_of_a_module_is_no_problem(project):
+    source = PUT_LOG_ITEM + """
+from concurrent.futures import ThreadPoolExecutor
+POOL = ThreadPoolExecutor()
+
+def handler(event, context):
+    POOL.submit(put, "x").result()
+"""
+    started = time.perf_counter()
+
+    result = clean(project(source))
+
+    assert result.unmodeled == []
+    assert [call.operation for call in result.calls] == ["PutItem"]
+    assert time.perf_counter() - started < runner.THREAD_LIMIT_S

@@ -129,6 +129,13 @@ def _load_handler(name: str, table: dict, root: Path) -> HandlerConfig:
 
     entry_file, entry_function = split_reference(name, "entry", table["entry"])
     setup_file, setup_function = split_reference(name, "setup", table["setup"])
+    if not (root / entry_file).resolve().is_relative_to(root):
+        # What lies outside counts as an installed library, which stays in memory
+        # after a simulated crash. A cold start would not be one.
+        raise ConfigError(
+            f"handler.{name}: entry {entry_file} lies outside the folder of the "
+            "config file; move twice.toml to a folder above the handler"
+        )
     settings = {key: table[key] for key in OPTIONAL_KEYS & table.keys()}
     conflict_message = settings.pop("conflict_message", None)
     return HandlerConfig(

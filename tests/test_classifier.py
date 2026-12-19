@@ -505,3 +505,18 @@ def test_group_findings_keeps_hazards_apart():
     ]
 
     assert len(group_findings(findings, planned)) == 2
+
+
+def test_number_that_was_no_number_before_has_no_change():
+    """The sentence then goes without it, and the report is still written."""
+    before, after = (
+        Snapshot({"Stock": {DEPOT_1: {"depot_id": "d-1", "seen_at": seen_at}}})
+        for seen_at in (None, 5)
+    )
+    reference = RunResult("s", [], after, [], [], [], [], [], initial_snapshot=before)
+
+    sentence = consequence_sentence(
+        DUPLICATED_STOCK, reference, {"dynamodb:Stock": "{delta} taken"}
+    )
+
+    assert sentence == "Stock updated twice"

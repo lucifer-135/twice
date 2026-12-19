@@ -40,8 +40,9 @@ from twice.schedules import (
 )
 
 CLOCK_START = datetime.fromisoformat("2026-12-17T08:00:00+05:30")
-# The second clean run starts later, so that values made from the time differ.
-CLEAN_RUN_DISTANCE = timedelta(days=1)
+# The second clean run starts later, so that values made from the time differ. After
+# whole days or hours, a time of day or its minutes would be the same again.
+CLEAN_RUN_DISTANCE = timedelta(days=1, hours=1, minutes=7, seconds=13)
 
 UNMODELED = "UNMODELED"
 # The folders that each scan empties.

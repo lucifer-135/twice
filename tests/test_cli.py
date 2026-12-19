@@ -170,3 +170,96 @@ def test_cli_survives_cp1252_console(tmp_path):
     assert finished.returncode == 1
     assert "₹499" in finished.stdout.decode("utf-8")
     assert b"UnicodeEncodeError" not in finished.stderr
+
+
+RETRY_FOR_EVER = """
+import boto3
+table = boto3.resource("dynamodb").Table("Stock")
+
+def handler(event, context):
+    while True:
+        try:
+            table.put_item(Item={"depot_id": "d-1", "blankets": 40})
+            return
+        except:
+            pass
+"""
+
+
+def test_scan_of_a_handler_that_never_ends_stops_with_a_message(tmp_path):
+    """Its bare `except` also swallows the simulated crash."""
+    write_scan_project(tmp_path, {"app": RETRY_FOR_EVER})
+    command = (
+        "from twice import runner; runner.SHORTEST_LIMIT_S = 1; "
+        "from twice.cli import main; main(['scan'])"
+    )
+
+    finished = subprocess.run(
+        [sys.executable, "-c", command],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert finished.returncode == 2
+    assert "twice: app did not end within" in finished.stderr
+
+
+def test_scan_ignores_the_pytest_options_of_the_project(tmp_path, scan):
+    """With -x the scan would end at the first finding."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = -x", encoding="utf-8")
+
+    scan({"app": bench_source("tw01_blanket_dispatch")})
+
+    schedules = list((tmp_path / "report" / "schedules").iterdir())
+    outcomes = list((tmp_path / "report" / "outcomes").iterdir())
+    assert len(outcomes) == len(schedules) > 5
+
+
+def test_scan_says_that_an_error_of_twice_is_no_finding(scan, monkeypatch, capsys):
+    def fail(*arguments):
+        raise IndexError("broken")
+
+    monkeypatch.setattr(scan_module, "group_findings", fail)
+
+    assert scan({"app": bench_source("control_overwrite")}) == 2
+    assert "IndexError: broken" in capsys.readouterr().err
+
+
+WRITE_AT_IMPORT_TIME = """
+import uuid
+import boto3
+table = boto3.resource("dynamodb").Table("Stock")
+table.put_item(Item={"depot_id": str(uuid.uuid4()), "blankets": 1})
+
+
+def handler(event, context):
+    table.get_item(Key={"depot_id": "d-1"})
+"""
+
+
+def test_write_at_import_time_is_reported_at_the_handler(scan, tmp_path):
+    """No call of a delivery did it, so no call has its line."""
+    assert scan({"app": WRITE_AT_IMPORT_TIME}) == 1
+
+    findings = read_json(tmp_path / "report" / "findings.json")
+    assert {(one["file"], one["line"]) for one in findings} == {("app.py", 8)}
+
+
+SHOW_THE_TIME_OF_DAY = """
+import time
+import boto3
+table = boto3.resource("dynamodb").Table("Stock")
+
+def handler(event, context):
+    table.put_item(
+        Item={"depot_id": "d-1", "blankets": 40, "seen": time.strftime("%H:%M:%S")}
+    )
+"""
+
+
+def test_time_of_day_is_no_finding(scan):
+    """A handler may write when it ran, and a redelivery runs later."""
+    assert scan({"app": SHOW_THE_TIME_OF_DAY}) == 0

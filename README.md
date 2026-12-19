@@ -99,7 +99,7 @@ def test_dispatch():
 
 **What counts as wrong.** Asking for rules would mean that you have to know the bug first. Twice takes your handler's own clean run as the reference and ignores values that change on every run, such as times and random IDs. The price: a mistake that the clean run already makes is not reported.
 
-**Proof on AWS.** Equal numbers alone could come from an unrelated failure. `twice confirm` accepts a finding only when the deliveries in the logs, the dead-letter queue and the effects all match the run on your computer. It refuses handlers that it cannot pack, and some kinds of findings, because it cannot cause them on AWS.
+**Proof on AWS.** Equal numbers alone could come from an unrelated failure. `twice confirm` accepts a finding only when the deliveries in the logs, the dead-letter queue and the effects all match the run on your computer. For two deliveries at once, the log also has to show that they overlapped. It refuses handlers that it cannot pack, and some kinds of findings, because it cannot cause them on AWS.
 
 **Too many orders.** Two deliveries with 7 calls each have 3,432 orders. Twice tries the ones with the fewest changes of turn first and stops at 500 for each handler. A random sample could miss the simple case. When orders are left out, the coverage line says how many.
 
@@ -154,7 +154,11 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 
 - Python handlers with an SQS trigger only.
 - Only AWS calls through botocore are recorded. Twice does not judge plain HTTP calls, and says so.
-- A handler that makes AWS calls from its own threads in a race, or passes its own `ClientRequestToken`, is reported as not judged.
+- Some handlers are reported as not judged: those that make AWS calls from their own threads in a race or after they returned, that pass their own `ClientRequestToken`, or that use DynamoDB in a fixed Region other than that of the run. For the last case, set `AWS_DEFAULT_REGION` to the Region of the handler.
+- `twice.toml` has to lie in a folder above the handler. Code outside that folder counts as an installed library.
+- A handler that does not end within 60 seconds, or within its own timeout if that is longer, stops the scan without a report. A retry loop behind a bare `except:` does this.
+- On Windows, `pytest --twice` can fail when its output goes to a file and the handler prints characters that the code page lacks. `twice scan` does not have this problem.
+- The entry has to be a function. A `functools.partial` object does not work.
 - Twice tries one fault in each run.
 - Twice does not find two claims that overwrite each other when nothing leaves the handler, because the table then ends as it does after one order of the two messages.
 - moto is not AWS. A finding is a strong hint until it is repeated on AWS.

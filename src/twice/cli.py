@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import sys
+import traceback
 import webbrowser
 from pathlib import Path
 
@@ -183,7 +184,17 @@ def _scan(
     # warning says that Twice itself was imported before pytest, which is harmless.
     options += ["-q", "--tb=no", "-rN"]
     options += ["-W", "ignore::pytest.PytestAssertRewriteWarning"]
-    exit_code = pytest.main([*options, *targets])
+    # The project's own options are for its tests. With -x a scan would end at the
+    # first finding.
+    options += ["-o", "addopts=", "--maxfail=0"]
+    try:
+        exit_code = pytest.main([*options, *targets])
+    except Exception:
+        # pytest lets an error at the end of the session through. Exit code 1 would
+        # say that the handler has a finding.
+        traceback.print_exc()
+        print("twice: an error in Twice itself, so there is no report", file=sys.stderr)
+        return CANNOT_JUDGE
     if exit_code not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
         return CANNOT_JUDGE
     print(f"Report: {out / 'index.html'}")

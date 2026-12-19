@@ -156,3 +156,11 @@ def test_load_config_rejects_a_handler_name_that_is_no_file_name(write_config):
 
     with pytest.raises(ConfigError, match="letters, digits, _ and -"):
         load_config(path)
+
+
+def test_handler_outside_the_folder_of_the_config_is_refused(write_config):
+    """Its helper modules would not count as project code and would stay loaded."""
+    path = write_config(REQUIRED_KEYS.replace("src/app.py", "../src/app.py"))
+
+    with pytest.raises(ConfigError, match="move twice.toml to a folder above"):
+        load_config(path)

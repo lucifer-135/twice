@@ -120,11 +120,11 @@ def run_concurrent(
     if hung:
         turnstile.close()
     for name in hung:
-        _stop(threads[name])
+        stop_thread(threads[name])
     return {name: ("hung", None) if name in hung else endings[name] for name in targets}
 
 
-def _stop(thread: threading.Thread) -> None:
+def stop_thread(thread: threading.Thread) -> None:
     """Raise TwiceCrash inside a running thread.
 
     The thread would outlive the run and its mock of AWS, and its next call could

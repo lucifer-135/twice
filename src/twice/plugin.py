@@ -45,8 +45,10 @@ def pytest_configure(config: pytest.Config) -> None:
     if not config.option.twice:
         return
     from twice.collector import SCAN
+    from twice.leftovers import keep_stderr
     from twice.scan import Scan, find_problem_with_folder
 
+    keep_stderr()
     problem = find_problem_with_folder(_absolute(config, config.option.twice_out))
     if problem:
         raise pytest.UsageError(problem)
