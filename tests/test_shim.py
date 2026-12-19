@@ -122,7 +122,7 @@ def test_shim_error_raises_client_error_without_call(load_shim, capsys):
         == "ProvisionedThroughputExceededException"
     )
     assert blankets() == 80
-    assert [line["twice"] for line in log_lines(capsys)] == ["invoke"]
+    assert [line["twice"] for line in log_lines(capsys)] == ["invoke", "raised"]
 
 
 def test_shim_error_after_apply_makes_the_call(load_shim):
@@ -160,7 +160,11 @@ def test_shim_log_lines_are_pure_json(load_shim, capsys):
     shim.handler(event(ids=("m1", "m2")), context())
 
     ids = ["m1", "m2"]
-    assert log_lines(capsys) == [
+    lines = log_lines(capsys)
+    # The times show whether two invocations overlapped.
+    times = [line.pop("at") for line in lines]
+    assert times == sorted(times) and all(isinstance(one, float) for one in times)
+    assert lines == [
         {"twice": "invoke", "messageId": name, "receiveCount": 1, "batch": ids}
         for name in ids
     ] + [{"twice": "end", "messageId": name, "receiveCount": 1} for name in ids]

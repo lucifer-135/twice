@@ -418,7 +418,7 @@ def test_crash_needs_a_second_receive():
     lines = [line("invoke"), line("end")]
 
     assert not is_confirmed(attempt(80, lines=lines, sent=once))
-    assert is_confirmed(attempt(80, lines=lines, sent=once), kind="concurrent")
+    assert is_confirmed(attempt(80, lines=lines, sent=once), kind="error")
 
 
 def test_attempt_that_ran_out_of_time_is_not_confirmed():
@@ -465,9 +465,8 @@ def test_aws_numbers_use_local_rule():
     ],
 )
 def test_tw03_retried_until_confirmed(numbers, attempts, status):
-    once = {"id-1": replace(RETRIED["id-1"], receive_count=1)}
-    lines = [line("invoke"), line("end")]
-    waiting = [attempt(number, lines=lines, sent=once) for number in numbers]
+    lines = crossing(1.0, 4.0, 2.0, 3.0)
+    waiting = [attempt(number, lines=lines, sent=AT_ONCE) for number in numbers]
     made = []
 
     def make_attempt():
@@ -821,3 +820,47 @@ def test_account_like_key_matches_its_redacted_local_number():
     )
 
     assert comparison.status == "CONFIRMED"
+
+
+# Two deliveries at once.
+
+
+def crossing(*times):
+    """Lines of two invocations that start and end at these times."""
+    kinds = ("invoke", "id-1"), ("end", "id-1"), ("invoke", "id-2"), ("end", "id-2")
+    return [
+        line(kind, message) | {"at": at}
+        for (kind, message), at in zip(kinds, times, strict=True)
+    ]
+
+
+AT_ONCE = {
+    name: PlannedMessage("b", role=role, receive_count=1, returned=True)
+    for name, role in (("id-1", "a"), ("id-2", None))
+}
+
+
+def test_race_is_confirmed_only_when_the_deliveries_overlapped():
+    """One after the other can end with the same number for another reason."""
+    overlapping = attempt(80, lines=crossing(1.0, 4.0, 2.0, 3.0), sent=AT_ONCE)
+    in_a_row = attempt(80, lines=crossing(1.0, 2.0, 3.0, 4.0), sent=AT_ONCE)
+
+    assert is_confirmed(overlapping, kind="concurrent")
+    assert not is_confirmed(in_a_row, kind="concurrent")
+    assert is_confirmed(in_a_row, kind="error")
+
+
+def test_race_of_a_message_id_handler_is_not_confirmable(scanned, aws):
+    """Two messages stand in for one, and their own IDs would let both through."""
+    source = bench_source("tw03_blanket_return_race")
+    body = 'json.loads(record["body"])'
+    assert body in source
+    with_message_id = f'{body} | {{"request_id": record["messageId"]}}'
+    folder = scanned("app", source=source.replace(body, with_message_id))
+    findings = read_json(folder / "report" / "findings.json")
+    race = next(one["id"] for one in findings if "-concurrent-" in one["id"])
+
+    result = confirm_finding(folder, race)
+
+    assert result.status == "NOT_CONFIRMABLE"
+    assert "messageId" in result.note

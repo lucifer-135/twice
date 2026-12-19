@@ -7,6 +7,7 @@ for JSON fields in CloudWatch Logs then finds nothing.
 import importlib
 import json
 import os
+import time
 from pathlib import Path
 
 from twice.confirm.faultplan import ConfirmPlan
@@ -31,7 +32,12 @@ def handler(event, context):
         _log("invoke", record, batch=batch)
 
     faulted = any(_plan.applies_to(record) for record in records)
-    response = _invoke(event, context, faulted)
+    try:
+        response = _invoke(event, context, faulted)
+    except Exception:
+        for record in records:
+            _log("raised", record)
+        raise
     if faulted and _plan.kind == FaultKind.CRASH_AT_END:
         _end_process()
 
@@ -59,6 +65,7 @@ def _log(kind, record, **details):
         "twice": kind,
         "messageId": record["messageId"],
         "receiveCount": int(record["attributes"]["ApproximateReceiveCount"]),
+        "at": time.time(),
         **details,
     }
     # A crash would lose a line that is still in the buffer.

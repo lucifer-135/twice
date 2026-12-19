@@ -102,7 +102,8 @@ def run_confirm(
     keep_stack: bool = False,
     region: str | None = None,
 ) -> ConfirmResult:
-    finding = _find(finding_id, report_dir)
+    findings = _read_findings(report_dir)
+    finding = _find(finding_id, findings, report_dir)
     cfg = config.handlers[finding["handler"]]
     schedule_id = finding["schedule_id"]
     schedule_file = report_dir / "schedules" / f"{schedule_id}.json"
@@ -116,6 +117,11 @@ def run_confirm(
     setup = read_local_setup(cfg)
     stack = ConfirmStack(stack_name_for(cfg.name), region, setup)
     note = why_not_confirmable(finding, schedule, cfg, setup, faulted, clean)
+    if not note and schedule.kind == CONCURRENT and _trusts_message_id(cfg, findings):
+        note = (
+            "the handler knows a message by its messageId, and on AWS two messages "
+            "with IDs of their own stand in for two deliveries of one"
+        )
     comparison, evidence = NO_COMPARISON, None
     if not note:
         comparison, evidence = _run_on_aws(
@@ -153,14 +159,27 @@ def write_result(result: ConfirmResult, report_dir: Path) -> Path:
     return path
 
 
-def _find(finding_id: str, report_dir: Path) -> dict:
+def _read_findings(report_dir: Path) -> list[dict]:
     path = report_dir / "findings.json"
     if not path.is_file():
         raise ConfirmError(f"{report_dir} holds no scan; run `twice scan` first")
-    for finding in json.loads(path.read_text(encoding="utf-8")):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _find(finding_id: str, findings: list[dict], report_dir: Path) -> dict:
+    for finding in findings:
         if finding["id"] == finding_id:
             return finding
-    raise ConfirmError(f"{path} has no finding {finding_id}")
+    raise ConfirmError(f"{report_dir / 'findings.json'} has no finding {finding_id}")
+
+
+def _trusts_message_id(cfg: HandlerConfig, findings: list[dict]) -> bool:
+    """Say whether the scan saw the handler use the messageId as a key."""
+    return any(
+        (finding["handler"], finding["verdict"], finding["tw_id"])
+        == (cfg.name, RISK, "TW05")
+        for finding in findings
+    )
 
 
 def _read_outcome(report_dir: Path, schedule_id: str) -> Outcome:
@@ -349,6 +368,27 @@ def _arrived_split(attempt: Attempt, schedule: Schedule) -> bool:
     return all(len(line.get("batch", [])) < batch_size for line in attempt.lines)
 
 
+def _overlapped(attempt: Attempt) -> bool:
+    """Say whether every delivery began before any of them ended.
+
+    A race needs that. A delivery without both times does not count.
+    """
+    started, ended = (
+        {
+            line["messageId"]: line.get("at")
+            for line in attempt.lines
+            if line["twice"] in kinds and line["receiveCount"] == 1
+        }
+        for kinds in (("invoke",), ("end", "raised"))
+    )
+    times = [
+        by_message.get(name) for by_message in (started, ended) for name in attempt.sent
+    ]
+    if None in times:
+        return False
+    return max(started.values()) < min(ended.values())
+
+
 def compare(
     attempt: Attempt, kind: str, faulted: Outcome, clean: Outcome
 ) -> Comparison:
@@ -382,6 +422,7 @@ def compare(
         and attempt.dlq_count == faulted.dlq_count
         and last_delivery_matches
         and (second_receive_seen or kind not in CRASH_KINDS)
+        and (kind != CONCURRENT or _overlapped(attempt))
     )
     return Comparison(
         status=CONFIRMED if confirmed else NOT_REPRODUCED,
