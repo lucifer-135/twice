@@ -157,8 +157,6 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 - Some handlers are reported as not judged: those that make AWS calls from their own threads in a race or after they returned, that pass their own `ClientRequestToken`, or that use DynamoDB in a fixed Region other than that of the run. For the last case, set `AWS_DEFAULT_REGION` to the Region of the handler.
 - `twice.toml` has to lie in a folder above the handler. Code outside that folder counts as an installed library.
 - A handler that does not end within 60 seconds, or within its own timeout if that is longer, stops the scan without a report. A retry loop behind a bare `except:` does this.
-- On Windows, `pytest --twice` can fail when its output goes to a file and the handler prints characters that the code page lacks. `twice scan` does not have this problem.
-- The entry has to be a function. A `functools.partial` object does not work.
 - Twice tries one fault in each run.
 - Twice does not find two claims that overwrite each other when nothing leaves the handler, because the table then ends as it does after one order of the two messages.
 - moto is not AWS. A finding is a strong hint until it is repeated on AWS.

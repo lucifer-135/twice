@@ -4,6 +4,8 @@ pytest loads this module in every project that has Twice installed. The rest of
 Twice imports boto3 and moto, so it is only imported when --twice is given.
 """
 
+import io
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -49,6 +51,10 @@ def pytest_configure(config: pytest.Config) -> None:
     from twice.scan import Scan, find_problem_with_folder
 
     keep_stderr()
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # The first runs of a handler print past pytest's capture. A character that
+        # a Windows code page lacks would look like an error of the handler.
+        sys.stdout.reconfigure(errors="replace")
     problem = find_problem_with_folder(_absolute(config, config.option.twice_out))
     if problem:
         raise pytest.UsageError(problem)

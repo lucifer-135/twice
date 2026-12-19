@@ -263,3 +263,64 @@ def handler(event, context):
 def test_time_of_day_is_no_finding(scan):
     """A handler may write when it ran, and a redelivery runs later."""
     assert scan({"app": SHOW_THE_TIME_OF_DAY}) == 0
+
+
+PRINT_RUPEES = """
+import boto3
+table = boto3.resource("dynamodb").Table("Stock")
+
+def handler(event, context):
+    print("\u20b940")
+    table.put_item(Item={"depot_id": "d-1", "blankets": 40})
+"""
+
+
+def test_handler_may_print_what_the_code_page_lacks(tmp_path):
+    """Lambda logs every character, so this is no reason for a handler to fail."""
+    write_scan_project(tmp_path, {"app": PRINT_RUPEES})
+
+    finished = subprocess.run(
+        [sys.executable, "-m", "pytest", "--twice", "-q"],
+        cwd=tmp_path,
+        env=os.environ | {"PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert finished.returncode == 0, finished.stdout
+
+
+THREAD_WITHOUT_AN_END = """
+import threading, time
+
+def wait_for_ever():
+    while True:
+        try:
+            time.sleep(0.2)
+        except BaseException:
+            pass
+
+def handler(event, context):
+    threading.Thread(target=wait_for_ever).start()
+"""
+
+
+def test_thread_without_an_end_does_not_keep_the_scan_open(tmp_path):
+    write_scan_project(tmp_path, {"app": THREAD_WITHOUT_AN_END})
+    command = (
+        "from twice import runner; runner.THREAD_LIMIT_S = 0.2; "
+        "from twice.cli import main; raise SystemExit(main(['scan']))"
+    )
+
+    finished = subprocess.run(
+        [sys.executable, "-c", command],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=40,
+        check=False,
+    )
+
+    assert finished.returncode == 2
+    assert "a thread of the handler that did not end" in finished.stdout

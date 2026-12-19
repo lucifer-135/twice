@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Protocol
 
@@ -237,6 +237,11 @@ def is_project_file(filename: str, project_root: Path) -> bool:
 def _definition_of(entry_function: Callable) -> tuple[str, int]:
     """Return the file and the `def` line of a function, below its decorators."""
     function = inspect.unwrap(entry_function)
+    while isinstance(function, partial):
+        function = inspect.unwrap(function.func)
+    if not inspect.isroutine(function):
+        # An object that can be called, such as one that a framework makes.
+        function = inspect.unwrap(type(function).__call__)
     source_lines, first_line = inspect.getsourcelines(function)
     for offset, source_line in enumerate(source_lines):
         if source_line.lstrip().startswith(("def ", "async def ")):

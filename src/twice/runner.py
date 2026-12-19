@@ -24,7 +24,12 @@ from twice.effects import (
 )
 from twice.events import FakeContext, SqsMessage, make_event, make_record
 from twice.faults import Fault, FaultKind, TwiceCrash
-from twice.leftovers import stop_for_good, time_limit, wait_for_threads
+from twice.leftovers import (
+    daemon_threads,
+    stop_for_good,
+    time_limit,
+    wait_for_threads,
+)
 from twice.loader import load_handler, noting_imports
 from twice.recorder import CallRecord, Recorder, set_current_invocation
 from twice.schedules import Schedule, Step, clean_schedule
@@ -92,6 +97,7 @@ def run_schedule(
         mock_aws(),
         VirtualClock(clock_start) as clock,
         _blocked_network(blocked_targets),
+        daemon_threads(),
     ):
         create_resources = load_handler(
             cfg.setup_file,
@@ -117,6 +123,7 @@ def run_in_place(schedule: Schedule, cfg: HandlerConfig) -> RunResult:
         _shared_service_models(),
         VirtualClock(datetime.now(UTC)) as clock,
         _blocked_network(blocked_targets),
+        daemon_threads(),
     ):
         run = _Run(schedule, cfg, clock, region)
         run.execute()

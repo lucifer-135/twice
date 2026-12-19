@@ -11,6 +11,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import thread as thread_pool
 from contextlib import contextmanager
+from functools import wraps
 
 from botocore.client import BaseClient
 
@@ -69,12 +70,29 @@ def stop_for_good(threads: set[threading.Thread]) -> None:
 def _refuse_calls_of_stopped_threads() -> None:
     original = BaseClient._make_api_call
 
+    @wraps(original)
     def make_api_call(client, operation_name, api_params):
         if threading.current_thread() in _stopped_threads:
             raise TwiceCrash("the run of this thread is over")
         return original(client, operation_name, api_params)
 
     BaseClient._make_api_call = make_api_call
+
+
+@contextmanager
+def daemon_threads() -> Iterator[None]:
+    """Let threads that start in this block not keep the process open.
+
+    A thread takes this setting over from the one that starts it. Python has no
+    public way to change it for a thread that runs, such as the main one.
+    """
+    thread = threading.current_thread()
+    was_daemon = thread._daemonic
+    thread._daemonic = True
+    try:
+        yield
+    finally:
+        thread._daemonic = was_daemon
 
 
 def keep_stderr() -> None:

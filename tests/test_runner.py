@@ -481,3 +481,28 @@ def handler(event, context):
     assert result.unmodeled == []
     assert [call.operation for call in result.calls] == ["PutItem"]
     assert time.perf_counter() - started < runner.THREAD_LIMIT_S
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["functools.partial(work, 'x')", "Worker()"],
+    ids=["partial", "object with __call__"],
+)
+def test_handler_that_is_no_plain_function(project, entry):
+    source = PUT_LOG_ITEM + f"""
+import functools
+
+def work(key, event, context):
+    put(key)
+
+class Worker:
+    def __call__(self, event, context):
+        put("x")
+
+handler = {entry}
+"""
+
+    result = clean(project(source))
+
+    assert outcomes(result) == ["returned"]
+    assert [call.operation for call in result.calls] == ["PutItem"]
