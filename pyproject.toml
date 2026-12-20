@@ -19,6 +19,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["aws-lambda-powertools==3.42.1"]
 
+[project.urls]
+Repository = "https://github.com/lucifer-135/twice"
+
 [project.scripts]
 twice = "twice.cli:main"
 
