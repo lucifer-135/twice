@@ -4,6 +4,10 @@ Forty blankets are on the shelf and the app says zero. Twice finds the bug behin
 
 Twice tests Python AWS Lambda handlers triggered by Amazon SQS. It runs your handler on your own computer, stops it at each AWS call, delivers the message again, and reports every effect that happened twice or never. It is for whoever writes the code behind a winter drive or a New Year sale: test it before the busy night, not during it.
 
+[Blanket app](https://main.d2whadk1hkgsof.amplifyapp.com/index.html) | [Live report](https://main.d2whadk1hkgsof.amplifyapp.com/report/index.html) | [Try it yourself](#try-it)
+
+![Report page: the first delivery takes 40 blankets and crashes, the second delivery takes 40 again, and the stock ends at 0 instead of 40](docs/images/report-done-twice.png)
+
 ## How to judge this in 90 seconds
 
 1. [Use it with a friend.](https://main.d2whadk1hkgsof.amplifyapp.com/index.html) Open the blanket app, send the link of your drive to a second phone, and both claim the last bundle. One of you gets it.
@@ -25,6 +29,26 @@ def handler(event, context):
 ```
 
 Twice stops it right after `update_item`, delivers the message again, and reports "40 blankets taken out twice", with the line of code and the moment of the crash. The winter drive in the examples is invented.
+
+The obvious fix is to write "done" first. Twice then shows the opposite bug: after a crash between the two writes, the request says done and no blankets ever leave.
+
+![Report page: the handler crashes between its two writes, the second delivery does nothing, and the stock stays at 80 instead of 40](docs/images/report-never-done.png)
+
+On the page you can tear the first slip at another place and see what that crash does. Both writes in one DynamoDB transaction solve it: [tw01_blanket_dispatch_fixed.py](bench/handlers/tw01_blanket_dispatch_fixed.py) has no finding in its 18 schedules.
+
+## The blanket app
+
+Volunteers use it on their phones to claim blankets for a shelter. Here two browser windows of the size of a phone claimed the last bundle on the live page at the same moment. One got it, and the other was told that it is taken.
+
+<img src="docs/images/two-phones.png" width="560" alt="Two phone-sized windows after claiming the same last bundle: one shows Already taken, the other shows Yours, and both count 0 blankets">
+
+## Where AWS fits
+
+| Part | AWS services |
+|---|---|
+| Blanket app | Amplify Hosting serves the page. API Gateway and Lambda take a claim and put it on an SQS queue. A second Lambda function works on the queue and changes the count in DynamoDB. |
+| `twice confirm` | CloudFormation, through the AWS SAM CLI, builds a small stack with SQS, Lambda and DynamoDB. Twice reads the deliveries from CloudWatch Logs and then deletes the stack. |
+| `twice scan` | None. It runs on your computer with a simulated AWS. |
 
 ## Try it
 
@@ -63,6 +87,8 @@ Then run `uv run twice scan`. Every effect has to happen exactly once unless `[c
 - `conflict_message` names a second message. Twice then runs the two at the same time, in the different orders of their AWS calls.
 
 `twice confirm FINDING` repeats a finding on real AWS, in a stack that it deletes afterwards. It can cost money. On 20 December 2026 it confirmed three findings of the benchmark in `ap-southeast-2`: TW01 in `tw01_blanket_dispatch`, and TW02 and TW03 in `tw02_marker_before_dispatch`. For TW01 the function died, SQS delivered the message a second time, and 80 blankets left the depot instead of 40, as in the run on the computer. For TW03 it sends two copies of one request, because SQS cannot be made to deliver one message twice at the same moment.
+
+![Panel of the report: the stock ended at 0 on AWS and in the simulation, and at 40 when nothing goes wrong](docs/images/confirmed-on-aws.png)
 
 ### More commands
 
@@ -134,7 +160,7 @@ Each page has a handler with the bug and the fix.
 | Crashes of whole invocations | 4 of 12 | 0 of 6 |
 | A second delivery | 3 of 12 | 0 of 6 |
 
-Measured on 17 December 2026 with `uv run twice bench`. This is a result for this benchmark only. The same person built Twice and the benchmark, so it shows that known bugs are covered, and not how Twice does on other code.
+First measured on 17 December 2026, and again with the same result on 20 December, with `uv run twice bench`. This is a result for this benchmark only. The same person built Twice and the benchmark, so it shows that known bugs are covered, and not how Twice does on other code.
 
 Two cases come from real bugs in Powertools for AWS Lambda, [#1038](https://github.com/aws-powertools/powertools-lambda-python/issues/1038) and [#4759](https://github.com/aws-powertools/powertools-lambda-python/issues/4759). Both have been fixed, and the benchmark runs them with the old versions 1.26.6 and 2.41.0. Twice was told where to look for #4759: the timeout fault was added after reading that issue. The handler of #1038 also fails on version 3.42.1, because the fix works only when a handler calls `register_lambda_context`.
 
