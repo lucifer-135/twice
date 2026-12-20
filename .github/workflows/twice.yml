@@ -1,11 +1,10 @@
-# Scans the blanket app's worker and shows each finding in the repository's
-# Security tab. Code scanning needs a public repository, or GitHub Advanced
-# Security on a private one, so the workflow runs only on main and by hand.
+# Scans the blanket app's worker after each push and shows the findings in the
+# repository's Security tab. GitHub takes the findings of a public repository for
+# free, and of a private one only with GitHub Advanced Security.
 name: Twice scan
 
 on:
   push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,7 +21,7 @@ jobs:
         run: uv run twice scan --config app/twice.toml --out twice-report --sarif twice.sarif
       - name: Upload the findings
         # Also when the scan found something: that is when the findings matter.
-        if: always() && hashFiles('twice.sarif') != ''
+        if: always() && hashFiles('twice.sarif') != '' && !github.event.repository.private
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: twice.sarif
