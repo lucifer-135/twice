@@ -123,10 +123,23 @@ HAZARDS = {
         "condition on the request ID does not help, because the two requests differ.",
         fixed_file="examples/claims/claim_last_bundle_fixed.py",
     ),
+    "TW11": Hazard(
+        "The second run wrote another result",
+        "The handler writes down what this run did, such as how many requests were "
+        "new. On a second delivery nothing is new any more, so it writes 0 over the "
+        "right number. The requests themselves are safe, but the summary is wrong.",
+        "Write only what follows from the message, so that each delivery writes the "
+        "same. A value that must count what changed belongs in the same transaction "
+        "as the change.",
+        fixed_file="examples/import_list/import_list_fixed.py",
+    ),
 }
 
-# The benchmark was frozen before this check existed, so its example is elsewhere.
-EXAMPLES_OUTSIDE_BENCH = {"TW10": ROOT / "examples/claims/claim_last_bundle.py"}
+# The benchmark was frozen before these checks existed, so their examples are elsewhere.
+EXAMPLES_OUTSIDE_BENCH = {
+    "TW10": ROOT / "examples/claims/claim_last_bundle.py",
+    "TW11": ROOT / "examples/import_list/import_list.py",
+}
 
 
 def gen_hazard_docs(specs_path: Path, docs_dir: Path, report_dir: Path) -> list[Path]:

@@ -1,0 +1,12 @@
+# A volunteer imports lists of blanket requests. The first handler counts what is new,
+# so a second delivery counts 0 and writes that over the right number.
+
+[handler.import_list]
+entry = "import_list.py:handler"
+setup = "setup.py:create_resources"
+messages = "lists.json"
+
+[handler.import_list_fixed]
+entry = "import_list_fixed.py:handler"
+setup = "setup.py:create_resources"
+messages = "lists.json"

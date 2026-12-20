@@ -1,0 +1,9 @@
+[
+  {
+    "list_id": "list-1",
+    "requests": [
+      {"request_id": "r-1001", "quantity": 40},
+      {"request_id": "r-1002", "quantity": 20}
+    ]
+  }
+]

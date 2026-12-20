@@ -120,6 +120,7 @@ def test_dispatch():
 | [TW08](docs/hazards/TW08.md) | The lock of a dead run is never released |
 | [TW09](docs/hazards/TW09.md) | The record of the first run expired too early |
 | [TW10](docs/hazards/TW10.md) | Two messages used the same old value |
+| [TW11](docs/hazards/TW11.md) | The second run wrote another result |
 
 Each page has a handler with the bug and the fix.
 
@@ -186,7 +187,7 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 | Checks of SAM templates | Done, six rules |
 | Reuse of your own tests | Done |
 | `twice fix` | TW03 and TW07b only |
-| SARIF for GitHub code scanning | Written, not yet run on GitHub |
+| SARIF for GitHub code scanning | The scan runs on GitHub; no upload yet, which needs a public repository |
 
 ## Security
 

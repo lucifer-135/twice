@@ -358,15 +358,54 @@ def test_tw04_never_assigned_to_concurrent(depot_project):
     assert "TW04" not in [finding.tw_id, *finding.secondary]
 
 
-def test_diverged_has_no_tw_id(depot_project):
+def test_other_value_after_as_many_writes_is_tw11(depot_project):
     diverged = Violation("dynamodb:Stock", DEPOT_1, "DIVERGED", False, 1, 1)
 
     finding = classify_constructed(
         depot_project(), diverged, result(update_stock("i1"))
     )
 
-    assert finding.tw_id is None
-    assert finding.sentence == "Stock updated ended in a different state"
+    assert (finding.tw_id, finding.secondary) == ("TW11", [])
+    assert finding.sentence == "Stock updated with another result"
+
+
+def put_stock(invocation, **settings):
+    item = {"depot_id": {"S": "d-1"}, "blankets": {"N": "0"}}
+    return call(invocation, "PutItem", {"TableName": "Stock", "Item": item} | settings)
+
+
+def read_stock(invocation, depot="d-1"):
+    key = {"depot_id": {"S": depot}}
+    return call(invocation, "GetItem", {"TableName": "Stock", "Key": key})
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected", "secondary"),
+    [
+        ([put_stock("i1"), put_stock("i2")], "TW11", ["TW01"]),
+        # It reads another item, so the old value is not part of the new one.
+        ([put_stock("i1"), read_stock("i2", "d-2"), put_stock("i2")], "TW11", ["TW01"]),
+        # It takes 40 from what it read, which is the effect a second time.
+        ([read_stock("i1"), put_stock("i1"), read_stock("i2"), put_stock("i2")], "TW01", []),
+        (
+            [
+                call("i1", "Scan", {"TableName": "Stock"}),
+                put_stock("i1"),
+                call("i2", "Scan", {"TableName": "Stock"}),
+                put_stock("i2"),
+            ],
+            "TW01",
+            [],
+        ),
+        ([put_stock("i1"), update_stock("i2")], "TW01", []),
+    ],
+)
+def test_tw11_only_when_the_new_value_replaces_the_old_one(
+    depot_project, calls, expected, secondary
+):
+    finding = classify_constructed(depot_project(), DUPLICATED_STOCK, result(*calls))
+
+    assert (finding.tw_id, finding.secondary) == (expected, secondary)
 
 
 def test_duplicate_points_at_the_last_write(depot_project):
@@ -482,6 +521,20 @@ def test_group_findings_one_bug_one_group():
 
     assert group.lead.id == "crash_after-warm-k1-v1"
     assert sorted(group.members) == sorted(f"{name}-v1" for name in planned)
+
+
+def test_one_bug_on_several_items_is_one_group():
+    """A line that fails for each message of a batch is still one line."""
+    planned = schedules(
+        ("crash_after-warm-k1", "crash_after", "warm"),
+        ("crash_after-warm-k2", "crash_after", "warm"),
+    )
+    first, second = (finding(name) for name in planned)
+    second = replace(second, key='{"depot_id": "d-2"}')
+
+    [group] = group_findings([first, second], planned)
+
+    assert (group.lead, group.members) == (first, [first.id, second.id])
 
 
 def test_group_without_a_warm_crash_is_led_by_its_first_finding():

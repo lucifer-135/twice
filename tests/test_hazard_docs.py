@@ -24,7 +24,8 @@ def test_one_page_per_tw_id(gen, tmp_path):
     pages = gen.gen_hazard_docs(SPECS, tmp_path / "docs", tmp_path / "report")
 
     cases = yaml.safe_load(SPECS.read_text("utf-8"))["cases"]
-    ids = {case["expected_tw"] for case in cases if "expected_tw" in case} | {"TW10"}
+    ids = {case["expected_tw"] for case in cases if "expected_tw" in case}
+    ids |= {"TW10", "TW11"}
     for folder, suffix in (("docs", ".md"), ("report", ".html")):
         assert {page.stem for page in (tmp_path / folder).glob(f"TW*{suffix}")} == ids
     assert set(pages) == {page for page in tmp_path.rglob("*") if page.is_file()}

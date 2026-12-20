@@ -54,7 +54,7 @@ def test_risk_is_a_warning_and_unclassified_has_a_rule():
 
 def test_every_rule_link_points_to_a_hazard_page():
     ids = ["TW01", "TW02", "TW03", "TW04", "TW05", "TW06", "TW07a", "TW07b"]
-    ids += ["TW08", "TW09", "TW10"]
+    ids += ["TW08", "TW09", "TW10", "TW11"]
 
     rules = to_sarif([finding(tw_id) for tw_id in ids])["runs"][0]["tool"]["driver"]["rules"]
 

@@ -23,6 +23,7 @@ HAZARD_NAMES = {
     "TW08": "Powertools record left in progress",
     "TW09": "Idempotency record expires too early",
     "TW10": "Two messages use the same old value",
+    "TW11": "Second delivery writes another result",
 }
 
 

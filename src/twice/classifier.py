@@ -10,6 +10,8 @@ from pathlib import Path
 
 from twice.config import HandlerConfig
 from twice.effects import (
+    EffectClass,
+    classify_call,
     has_not_exists_condition,
     item_key,
     outbound_effects,
@@ -18,7 +20,7 @@ from twice.effects import (
     state_writes,
 )
 from twice.faults import FaultKind
-from twice.oracle import CONFLICT, DUPLICATED, LOST, Violation
+from twice.oracle import CONFLICT, DIVERGED, DUPLICATED, LOST, Violation
 from twice.recorder import CallRecord
 from twice.runner import RunResult
 from twice.schedules import CONCURRENT, PARTIAL_BATCH, PRODUCER_RETRY, Schedule
@@ -41,6 +43,7 @@ PRECEDENCE = [
     "TW04",
     "TW06",
     "TW02",
+    "TW11",
     "TW01",
 ]
 
@@ -269,6 +272,20 @@ def _is_new_message_id(evidence: Evidence) -> bool:
     return bool(message_id_keys(evidence.faulted, message_ids))
 
 
+def _is_overwritten_result(evidence: Evidence) -> bool:
+    """TW11: the second delivery writes another result over the first one."""
+    violation, run = evidence.violation, evidence.faulted
+    if violation.verdict == DIVERGED:
+        return True
+    if violation.verdict != DUPLICATED or violation.key is None:
+        return False
+    # A handler that reads the item first may add to its old value, which is TW01.
+    return all(
+        call.operation in ("PutItem", "PutObject")
+        for call in _calls_on(violation, run)
+    ) and not any(_may_read(call, violation) for call in run.calls)
+
+
 RULES: dict[str, Callable[[Evidence], bool]] = {
     "TW01": _is_repeated_effect,
     "TW02": _is_marked_before_effect,
@@ -281,6 +298,7 @@ RULES: dict[str, Callable[[Evidence], bool]] = {
     "TW08": _is_locked_by_powertools,
     "TW09": _is_record_expired,
     "TW10": _is_conflict,
+    "TW11": _is_overwritten_result,
 }
 
 
@@ -434,6 +452,18 @@ def _calls_on(violation: Violation, run: RunResult) -> list[CallRecord]:
     ]
 
 
+def _may_read(call: CallRecord, violation: Violation) -> bool:
+    """Say whether a call reads the item of a violation, or a list that may hold it."""
+    if classify_call(call.service, call.operation) is not EffectClass.READ:
+        return False
+    if resource_of(call) != violation.resource:
+        return False
+    key = plain_params(call).get("Key")
+    if isinstance(key, dict):
+        key = item_key(key, key)
+    return key is None or key == violation.key
+
+
 def _has_item_key(violation: Violation) -> bool:
     return violation.key is not None and violation.resource.startswith("dynamodb:")
 
@@ -491,7 +521,7 @@ def consequence_sentence(
     if violation.verdict == LOST:
         ending = " (message parked in the DLQ)" if violation.dlq else ""
         return f"Never happened: {effect}{ending}"
-    return f"{effect} ended in a different state"
+    return f"{effect} with another result"
 
 
 def _describe_effect(
@@ -536,14 +566,17 @@ def _is_number(value: object) -> bool:
 def group_findings(
     findings: list[Finding], schedules: dict[str, Schedule]
 ) -> list[FindingGroup]:
-    """Put the findings of one bug together, led by the easiest one to follow."""
+    """Put the findings of one bug together, led by the easiest one to follow.
+
+    A line that fails for several items is one bug, so the key of the item is left out.
+    """
     groups: dict[tuple, list[Finding]] = {}
     for finding in findings:
         bug = (
             finding.handler,
-            finding.verdict,
+            # The verdict of TW11 only says on which side of the write the crash was.
+            finding.verdict if finding.tw_id != "TW11" else None,
             finding.resource,
-            finding.key,
             finding.tw_id,
             finding.file,
             finding.line,

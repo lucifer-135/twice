@@ -18,6 +18,7 @@ const HAZARDS = {
   TW08: "the lock of a dead run is never released",
   TW09: "the record of the first run expired too early",
   TW10: "two messages used the same old value",
+  TW11: "the second run wrote another result",
 };
 
 const VERDICTS = {
