@@ -62,7 +62,7 @@ Then run `uv run twice scan`. Every effect has to happen exactly once unless `[c
 - `batch_size` is the number of messages for each invocation.
 - `conflict_message` names a second message. Twice then runs the two at the same time, in the different orders of their AWS calls.
 
-`twice confirm FINDING` repeats a finding on real AWS, in a stack that it deletes afterwards. It can cost money. On 20 December 2026 it confirmed one finding of the benchmark, TW01 in `tw01_blanket_dispatch`, in `ap-southeast-2`: the function died, SQS delivered the message a second time, and 80 blankets left the depot instead of 40, as in the run on the computer. No other finding has been repeated on AWS yet.
+`twice confirm FINDING` repeats a finding on real AWS, in a stack that it deletes afterwards. It can cost money. On 20 December 2026 it confirmed three findings of the benchmark in `ap-southeast-2`: TW01 in `tw01_blanket_dispatch`, and TW02 and TW03 in `tw02_marker_before_dispatch`. For TW01 the function died, SQS delivered the message a second time, and 80 blankets left the depot instead of 40, as in the run on the computer. For TW03 it sends two copies of one request, because SQS cannot be made to deliver one message twice at the same moment.
 
 ### More commands
 
