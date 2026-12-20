@@ -181,7 +181,7 @@ It means that no schedule Twice ran broke an effect. It does not prove that the 
 | Two deliveries at once, two different messages at once | Done |
 | Report page, regression tests, benchmark | Done |
 | Blanket app | Runs locally and on AWS |
-| `twice confirm`, with the log lines it saw | One finding confirmed on AWS (TW01), the rest tested against a simulated AWS |
+| `twice confirm`, with the log lines it saw | Three findings confirmed on AWS (TW01, TW02, TW03), the rest tested against a simulated AWS |
 | Repeats by the sender with a new message ID | Done |
 | Checks of SAM templates | Done, six rules |
 | Reuse of your own tests | Done |
